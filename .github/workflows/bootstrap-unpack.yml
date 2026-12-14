@@ -21,6 +21,8 @@ jobs:
       - name: Descomprimir el código y eliminar el zip y este workflow
         run: |
           unzip -o pocketserver-source.zip
+          mkdir -p .github/workflows-pending
+          mv .github/workflows/ci.yml .github/workflows/release.yml .github/workflows-pending/
           rm pocketserver-source.zip
           rm .github/workflows/bootstrap-unpack.yml
 
