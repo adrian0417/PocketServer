@@ -1,9 +1,6 @@
 # PocketServer
 
-[English](README.en.md) · **Estado: publicación local preparada;
-licencia Apache-2.0; remoto por decidir (ver `LICENSE`,
-`NOTICE` y
-`docs/publicacion.md`). Sin remoto creado.**
+[English](README.en.md) · **Estado: código publicado en GitHub (adrian0417/PocketServer), licencia Apache-2.0 (ver `LICENSE`, `NOTICE` y `docs/publicacion.md`).**
 
 **PocketServer** es la plataforma genérica: convierte un móvil
 antiguo reutilizado (o un Linux cualquiera) en servidor doméstico
