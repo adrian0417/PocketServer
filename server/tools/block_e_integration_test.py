@@ -24,6 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cluster_integration_test import ProcNode, free_port  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from redmi_drive import __version__ as SERVER_VERSION  # noqa: E402
 
 
 def main() -> int:
@@ -136,7 +138,7 @@ def main() -> int:
                     break
                 except Exception:
                     time.sleep(0.2)
-            assert health and health["version"] == "1.33.0", health
+            assert health and health["version"] == SERVER_VERSION, health
             req = urllib.request.Request(
                 f"http://127.0.0.1:{port}/api/stats",
                 headers={"Authorization": "Bearer master-r"})
