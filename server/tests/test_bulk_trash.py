@@ -309,7 +309,7 @@ class BulkTrashTests(unittest.TestCase):
             self.assertIsNone(summary["oldest_deleted_at"])
             self.assertIsNone(summary["oldest_age_seconds"])
             status, health = d.request("GET", "/health", auth=False)
-            self.assertEqual(health["version"], "1.34.0")
+            self.assertEqual(health["version"], "1.35.2")
         for needle in ("/api/trash", "/api/files/bulk/", "trashAll",
                        "restoreAll", "purgeTrash", "Vaciar papelera"):
             self.assertIn(needle, INDEX_HTML)

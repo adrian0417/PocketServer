@@ -7,7 +7,7 @@ directorio de datos existente) son alias de compatibilidad permanentes:
 renombrarlos rompería emparejamiento, descubrimiento y datos.
 """
 
-__version__ = "1.34.0"
+__version__ = "1.35.2"
 BRAND_NAME = "NestStore"
 SERVICE_NAME = "neststore"
 LEGACY_SERVICE_NAME = "redmi-drive"

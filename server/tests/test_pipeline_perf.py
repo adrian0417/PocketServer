@@ -32,7 +32,7 @@ class PipelinePerfTests(unittest.TestCase):
                 resp = conn.getresponse()
                 body = json.loads(resp.read())
                 self.assertEqual(resp.status, 200)
-                self.assertEqual(body["version"], "1.34.0")
+                self.assertEqual(body["version"], "1.35.2")
                 self.assertEqual(resp.version, 11)  # HTTP/1.1
                 self.assertFalse(resp.will_close)
                 # Segunda petición por la MISMA conexión (keep-alive).
@@ -175,7 +175,7 @@ class PipelinePerfTests(unittest.TestCase):
             d.upload()
             status, diag = d.request("GET", "/api/diagnostics")
             self.assertEqual(status, 200, diag)
-            self.assertEqual(diag["server_version"], "1.34.0")
+            self.assertEqual(diag["server_version"], "1.35.2")
             pipeline = diag["pipeline"]
             self.assertTrue(pipeline["http_keep_alive"])
             self.assertIn("derivatives", pipeline)

@@ -242,7 +242,7 @@ if __name__ == "__main__":
 
 
 class SetupHardeningTest(unittest.TestCase):
-    """v1.34.0: /setup escapa datos y el join es explícito."""
+    """v1.35.2: /setup escapa datos y el join es explícito."""
 
     def test_setup_escapes_and_join_is_explicit(self):
         from redmi_drive.http.web import SETUP_HTML, INDEX_HTML

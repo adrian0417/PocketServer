@@ -17,3 +17,14 @@ Before publishing binaries, verify the exact dependency versions in
 `app/app/build.gradle.kts` and include any notices required by those
 components. In particular, ML Kit is governed by Google's terms rather
 than Apache-2.0.
+
+## Voz y Asistente (dependencias opcionales en Termux)
+
+- eSpeak NG: GPL-3.0 o posterior. No se redistribuye en este repo;
+  se instala como paquete del sistema en Termux.
+- PulseAudio: LGPL-2.1 o posterior. No se redistribuye aquí.
+- llama.cpp: MIT. No se redistribuye aquí.
+- Qwen3-0.6B: Apache-2.0. El modelo GGUF no va en el repo; el
+  servicio lo descarga explícitamente y verifica su SHA-256.
+- Efectos de sonido de Voz: sintetizados por el propio código,
+  CC0, sin assets de terceros.

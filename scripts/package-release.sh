@@ -2,7 +2,7 @@
 # Release completa en dist/: servidor + fuentes + checksums.
 # --with-app añade APK/AAB release (firmados si hay keystore externo).
 # No sube nada a ningún remoto: empaquetar != publicar.
-# Árbol sucio = ERROR (v1.50.0): antes solo avisaba y el zip de
+# Árbol sucio = ERROR (v1.51.2): antes solo avisaba y el zip de
 # fuentes salía de HEAD, distinto del servidor empaquetado del
 # árbol: una release incoherente en silencio. --allow-dirty solo
 # para pruebas locales, nunca para una release publicable.

@@ -56,16 +56,16 @@ class PlatformServicesTest {
                 "hash_verified" to true
             ),
             mapOf(
-                "id" to "musica", "name" to "Música",
+                "id" to "voz", "name" to "Voz",
                 "status" to "stopped", "healthy" to false,
                 "on_demand" to true, "autostart" to false,
                 "effective_idle_stop_seconds" to 300,
                 "effective_memory_mb" to 64,
                 "effective_max_concurrency" to 2,
-                "proxy_path" to "/svc/musica/",
+                "proxy_path" to "/svc/voz/",
                 "installed" to false, "enabled" to false,
                 "available_version" to "1.0.0",
-                "permissions" to listOf("data:own", "drive:read-audio"),
+                "permissions" to listOf("data:own", "audio:play-server"),
                 "quota_mb" to 32, "hash_verified" to true
             )
         )
@@ -78,7 +78,7 @@ class PlatformServicesTest {
         assertEquals("termux", summary.adapter)
         assertEquals(12L, summary.maxConcurrentRequests)
         assertEquals(3, summary.services.size)
-        assertEquals(listOf("notas", "musica"),
+        assertEquals(listOf("notas", "voz"),
             summary.actionableServices().map { it.id })
         assertFalse(summary.services[1].isRunning)
     }
@@ -108,16 +108,16 @@ class PlatformServicesTest {
     fun catalogActionsFollowState() {
         val summary = PlatformSummary.fromMaps(platformMap(), catalogMap())
         val notas = summary.services.first { it.id == "notas" }
-        val musica = summary.services.first { it.id == "musica" }
+        val voz = summary.services.first { it.id == "voz" }
         assertEquals(listOf("install"),
-            musica.catalogActions().map { it.first })
-        assertEquals("disponible", musica.stateLabel)
+            voz.catalogActions().map { it.first })
+        assertEquals("disponible", voz.stateLabel)
         assertEquals(
             listOf("start", "open", "disable", "uninstall"),
             notas.catalogActions().map { it.first })
-        assertEquals("tracks", musica.openPath())
+        assertEquals("status", voz.openPath())
         assertTrue(notas.hashVerified)
-        assertEquals(listOf("data:own", "drive:read-audio"),
-            musica.permissions)
+        assertEquals(listOf("data:own", "audio:play-server"),
+            voz.permissions)
     }
 }

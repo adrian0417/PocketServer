@@ -67,6 +67,9 @@ class ServiceHandler(BaseHTTPRequestHandler):
     def route(self, path: str, query: dict):  # -> (status, payload)
         raise NotImplementedError
 
+    def route_post(self, path: str, payload: dict):
+        return 404, {"error": "not_found"}
+
     def do_GET(self):
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
@@ -81,6 +84,26 @@ class ServiceHandler(BaseHTTPRequestHandler):
             status, payload = 500, {"error": "service_error",
                                     "detail": str(exc)[:160]}
         return self._json(payload, status)
+
+    def do_POST(self):
+        if not self._authorized():
+            return self._json({"error": "unauthorized"}, 401)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length < 0 or length > 64 * 1024:
+                return self._json({"error": "payload_too_large"}, 413)
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(payload, dict):
+                raise ValueError("object required")
+        except (ValueError, TypeError):
+            return self._json({"error": "invalid_json"}, 400)
+        path = unquote(urlparse(self.path).path)
+        try:
+            status, result = self.route_post(path, payload)
+        except Exception as exc:
+            status, result = 500, {"error": "service_error",
+                                   "detail": str(exc)[:160]}
+        return self._json(result, status)
 
 
 def serve(handler_cls) -> None:

@@ -1,4 +1,4 @@
-# Guía beta y fiabilidad — PocketServer (NestStore v1.50.0 / servidor 1.34.0)
+# Guía beta y fiabilidad — PocketServer (NestStore v1.51.2 / servidor 1.35.2)
 
 Para probar sin ser técnico y sin arriesgar fotos. Nada de esto
 borra datos, abre el router, crea cuentas ni sube nada a internet.

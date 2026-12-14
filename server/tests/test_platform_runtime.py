@@ -215,7 +215,7 @@ class ApiTest(unittest.TestCase):
         health = self.app.stats.health()
         self.assertEqual(health["api_version"], "v1")
         self.assertEqual(health["profile"], "low")
-        self.assertEqual(health["version"], "1.34.0")
+        self.assertEqual(health["version"], "1.35.2")
 
 
 class BootstrapMigrationTest(unittest.TestCase):

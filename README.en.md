@@ -1,6 +1,8 @@
 # PocketServer
 
-[Español](README.md) · **Status: source published on GitHub (adrian0417/PocketServer), Apache-2.0 licensed (see `LICENSE`, `NOTICE` and `docs/publicacion.md`).**
+[Español](README.md) · **Status: source published on GitHub
+(adrian0417/PocketServer), Apache-2.0 licensed (see `LICENSE`,
+`NOTICE` and `docs/publicacion.md`).**
 
 **PocketServer** is the generic platform: it turns a repurposed
 old phone (or any Linux box) into a configurable home server, with
@@ -15,8 +17,8 @@ on the main surfaces.
 
 | Component | Version | What it is |
 |---|---|---|
-| `app/` | 1.50.0 (versionCode 69) | Android Kotlin client, minSdk 29 |
-| `server/` | 1.34.0 (schema v19) | Python stdlib-only server (optional Pillow), Termux/Linux |
+| `app/` | 1.51.2 (versionCode 69) | Android Kotlin client, minSdk 29 |
+| `server/` | 1.35.2 (schema v19) | Python stdlib-only server (optional Pillow), Termux/Linux |
 | `services/` | — | Lightweight service catalog/manifests |
 | `shared/` | API v1 | Contract and versions |
 | `docs/` | — | Install, publishing, architecture (Spanish) |

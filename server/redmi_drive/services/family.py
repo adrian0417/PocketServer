@@ -60,8 +60,11 @@ PERMISSIONS = ("none", "view", "upload", "edit", "admin")
 _RANK = {name: i for i, name in enumerate(PERMISSIONS)}
 TARGET_TYPES = ("folder", "album", "service", "file", "space",
                 "smart_album", "person", "playlist")
-SERVICE_IDS = ("drive", "notas", "musica", "documentos", "sensores",
-               "copias")
+SERVICE_IDS = ("drive", "notas", "voz", "asistente", "sensores")
+# IDs retirados del catálogo: se aceptan para no revocar concesiones
+# familiares existentes de Música/Documentos (funciones de NestStore,
+# ya no servicios separados).
+LEGACY_SERVICE_IDS = ("musica", "documentos", "copias")
 REMOTE_MODES = ("off", "tailscale", "wireguard", "relay")
 MAX_INVITE_HOURS = 24 * 14
 MAX_FAMILY_UPLOAD = 200 * 1024 * 1024
@@ -255,7 +258,7 @@ class FamilyService:
         return row["permission"] if row else None
 
     def service_permission(self, user_id: str, service_id: str) -> str:
-        if service_id not in SERVICE_IDS:
+        if service_id not in SERVICE_IDS + LEGACY_SERVICE_IDS:
             return "none"
         with self.db.connect() as conn:
             user = conn.execute("SELECT role FROM users WHERE id=?",
@@ -694,7 +697,7 @@ class FamilyService:
                      "person": "people",
                      "playlist": "music_playlists"}.get(target_type)
             if target_type == "service":
-                if target_id not in SERVICE_IDS:
+                if target_id not in SERVICE_IDS + LEGACY_SERVICE_IDS:
                     raise NotFoundError("Servicio no encontrado",
                                         code="service_not_found")
             elif conn.execute(

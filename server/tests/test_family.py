@@ -218,7 +218,7 @@ class FamilyFlowTests(unittest.TestCase):
                                        token=token)
         services = {s["id"]: s["permission"] for s in me["services"]}
         self.assertEqual(services["notas"], "edit")
-        self.assertEqual(services["copias"], "none")
+        self.assertEqual(services["voz"], "none")
 
     def test_quota_disable_revoke_and_audit(self):
         user, _invite, token = self.make_member(quota=10)

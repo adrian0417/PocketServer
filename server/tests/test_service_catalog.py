@@ -57,8 +57,7 @@ class CatalogTest(unittest.TestCase):
                    for s in self.runtime.catalog()["services"]}
         self.assertEqual(
             set(catalog),
-            {"drive", "notas", "musica", "documentos", "sensores",
-             "copias"})
+            {"drive", "notas", "voz", "asistente", "sensores"})
         self.assertTrue(catalog["drive"]["installed"])
         for entry in CATALOG:
             service = catalog[entry["id"]]
@@ -108,46 +107,34 @@ class CatalogTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.runtime.set_enabled("drive", False)
 
-    def test_permissions_gate_index_and_devices(self):
-        # Sin permiso drive:read-audio el índice va vacío y marcado.
-        self.runtime.install("musica", permissions=["data:own"])
-        status, body, _ = self.runtime.invoke(
-            "musica", "tracks", "GET", b"")
-        payload = json.loads(body)
-        self.assertTrue(payload["permission_denied"])
-        self.assertEqual(payload["tracks"], [])
-        # Con permiso: índice + ruta de streaming del Drive.
-        self.runtime.set_permissions(
-            "musica",
-            granted=["data:own", "drive:read-audio"])
-        status, body, _ = self.runtime.invoke(
-            "musica", "tracks?q=tema", "GET", b"")
-        payload = json.loads(body)
-        self.assertEqual(payload["tracks"][0]["stream_path"],
-                         "/api/files/f1/download")
-        # Dispositivos permitidos: otro dispositivo -> 403 lógico.
-        self.runtime.set_permissions("musica",
+    def test_permissions_gate_devices(self):
+        self.runtime.install("sensores")
+        self.runtime.set_permissions("sensores",
                                      allowed_devices=["dev-1"])
         with self.assertRaises(PermissionError):
-            self.runtime.invoke("musica", "tracks", "GET", b"",
+            self.runtime.invoke("sensores", "status", "GET", b"",
                                 device_id="dev-2")
         status, _, _ = self.runtime.invoke(
-            "musica", "tracks", "GET", b"", device_id="dev-1")
+            "sensores", "status", "GET", b"", device_id="dev-1")
         self.assertEqual(status, 200)
         status, _, _ = self.runtime.invoke(
-            "musica", "tracks", "GET", b"", is_admin=True)
+            "sensores", "status", "GET", b"", is_admin=True)
         self.assertEqual(status, 200)
 
-    def test_documentos_and_copias(self):
-        self.runtime.install("documentos")
+    def test_voz_and_asistente_status(self):
+        self.runtime.install("voz")
         status, body, _ = self.runtime.invoke(
-            "documentos", "docs?q=contrato", "GET", b"")
-        doc = json.loads(body)["documents"][0]
-        self.assertEqual(doc["open_path"], "/api/files/f2/preview")
-        self.runtime.install("copias")
+            "voz", "status", "GET", b"")
+        payload = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertIn("ding", [e["id"] for e in payload["effects"]])
+        self.runtime.install("asistente")
         status, body, _ = self.runtime.invoke(
-            "copias", "status", "GET", b"")
-        self.assertEqual(json.loads(body)["unbacked_bytes"], 5)
+            "asistente", "status", "GET", b"")
+        payload = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["model"], "Qwen3-0.6B Q4_K_M")
+        self.assertFalse(payload["model_installed"])
 
     def test_update_and_legacy_migration(self):
         self.runtime.install("sensores")
@@ -170,7 +157,7 @@ class CatalogTest(unittest.TestCase):
         try:
             self.assertTrue(runtime.describe("notas")["installed"])
             self.assertTrue(runtime.describe("notas")["enabled"])
-            self.assertFalse(runtime.describe("musica")["installed"])
+            self.assertFalse(runtime.describe("voz")["installed"])
         finally:
             runtime.shutdown()
 

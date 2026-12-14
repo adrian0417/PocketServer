@@ -37,8 +37,8 @@ android {
         applicationId = "es.redmidrive.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 69
-        versionName = "1.50.0"
+        versionCode = 72
+        versionName = "1.51.2"
     }
 
     signingConfigs {

@@ -1,6 +1,6 @@
 # Publicación y releases
 
-Estado (app 1.50.0 / servidor 1.34.0, fase 4 bloque E): monorepo local listo para publicar; **sin remoto creado,
+Estado (app 1.51.2 / servidor 1.35.2, fase 4 bloque E): monorepo local listo para publicar; **sin remoto creado,
 sin cuentas, sin subir nada**. Antes de subir a cualquier forge,
 completa el checklist. Esta guía no automatiza la subida a
 propósito.

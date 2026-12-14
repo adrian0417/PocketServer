@@ -16,7 +16,7 @@ class BlockETests(unittest.TestCase):
             self.assertEqual(d.request("GET","/api/reliability",{},auth=False)[0],401)
             status,out=d.request("GET","/api/reliability")
             self.assertEqual(status,200,out)
-            self.assertEqual(out["server_version"],"1.34.0")
+            self.assertEqual(out["server_version"],"1.35.2")
             pub=out["publication"]
             self.assertTrue(pub["local_only"]); self.assertIsNone(pub["remote"])
             self.assertEqual(pub["license"]["recommended"],"Apache-2.0")

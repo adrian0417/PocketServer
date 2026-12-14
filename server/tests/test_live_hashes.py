@@ -110,7 +110,7 @@ class LiveHashesTests(unittest.TestCase):
             self.assertEqual(get_hashes(d),
                              {"hashes": [], "next_cursor": None})
             status, health = d.request("GET", "/health", auth=False)
-            self.assertEqual((status, health["version"]), (200, "1.34.0"))
+            self.assertEqual((status, health["version"]), (200, "1.35.2"))
 
     def test_live_included_trashed_absent_excluded_no_names_or_paths(self):
         with TempDrive() as d:

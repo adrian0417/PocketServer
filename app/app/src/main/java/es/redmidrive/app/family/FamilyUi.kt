@@ -237,9 +237,9 @@ class FamilyUi(
         val targets: List<Pair<String, String>> = when (grantType) {
             "folder" -> overview.catalogFolders
             "service" -> listOf(
-                "notas" to "Notas", "musica" to "Música",
-                "documentos" to "Documentos",
-                "sensores" to "Sensores", "copias" to "Copias")
+                "notas" to "Notas", "voz" to "Voz",
+                "asistente" to "Asistente",
+                "sensores" to "Sensores")
             "space" -> overview.spaces.map { it.id to it.name }
             else -> overview.catalogAlbums
         }

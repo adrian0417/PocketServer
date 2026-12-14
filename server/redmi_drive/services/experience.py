@@ -63,12 +63,12 @@ def localize_service(service: dict, locale: str) -> dict:
     return {
         "id": sid,
         "name": t(name_key, locale) if name_key != t(name_key, "es")
-        or sid in ("drive", "notas", "musica", "documentos",
-                    "sensores", "copias")
+        or sid in ("drive", "notas", "voz", "asistente",
+                    "sensores")
         else service.get("name") or sid,
         "description": (t(desc_key, locale)
-                        if sid in ("drive", "notas", "musica",
-                                   "documentos", "sensores", "copias")
+                        if sid in ("drive", "notas", "voz",
+                                   "asistente", "sensores")
                         else service.get("description") or ""),
         "category": service.get("category") or "",
         "installed": bool(service.get("installed", sid == "drive")),
@@ -111,8 +111,8 @@ class ExperienceService:
             raw = [{"id": "drive", "name": "NestStore Drive",
                     "installed": True, "enabled": True,
                     "status": "running"}]
-        order = {"drive": 0, "notas": 1, "musica": 2,
-                 "documentos": 3, "copias": 4, "sensores": 5}
+        order = {"drive": 0, "notas": 1, "voz": 2,
+                 "asistente": 3, "sensores": 4}
         services = [localize_service(s, locale) for s in raw]
         return sorted(services,
                       key=lambda s: (order.get(s["id"], 99), s["id"]))

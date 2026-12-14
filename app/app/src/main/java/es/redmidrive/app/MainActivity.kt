@@ -80,6 +80,8 @@ import es.redmidrive.app.settings.Settings
 import es.redmidrive.app.settings.SettingsScaffold
 import es.redmidrive.app.settings.NotesUi
 import es.redmidrive.app.settings.SensorsUi
+import es.redmidrive.app.settings.AssistantUi
+import es.redmidrive.app.settings.VoiceUi
 import es.redmidrive.app.settings.SettingsScaffoldLogic
 import es.redmidrive.app.sharing.SharingUi
 import es.redmidrive.app.sync.ReliabilityLogic
@@ -286,7 +288,11 @@ class MainActivity : Activity() {
     private var blockDUi: BlockDUi? = null
     private var sensorsUi: SensorsUi? = null
     private var notesUi: NotesUi? = null
+    private var voiceUi: VoiceUi? = null
+    private var assistantUi: AssistantUi? = null
     private var notesReturnScreen: String = SCREEN_HOME
+    private var voiceReturnScreen: String = SCREEN_HOME
+    private var assistantReturnScreen: String = SCREEN_HOME
     /** Pantalla a la que vuelve Sensores (Inicio o Ajustes). */
     private var sensorsReturnScreen: String = SCREEN_SETTINGS
     private var bulkSummaryView: TextView? = null
@@ -987,6 +993,8 @@ class MainActivity : Activity() {
         screens[SCREEN_SETTINGS] = buildSettingsScreen()
         screens[SCREEN_SENSORS] = buildSensorsScreen()
         screens[SCREEN_NOTES] = buildNotesScreen()
+        screens[SCREEN_VOICE] = buildVoiceScreen()
+        screens[SCREEN_ASSISTANT] = buildAssistantScreen()
         screens.values.forEach { content.addView(it) }
         content.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1257,7 +1265,7 @@ class MainActivity : Activity() {
         // Sensores es pantalla propia sin pestaña: resalta Ajustes.
         val navKey = when (key) {
             SCREEN_SENSORS -> SCREEN_SETTINGS
-            SCREEN_NOTES -> SCREEN_HOME
+            SCREEN_NOTES, SCREEN_VOICE, SCREEN_ASSISTANT -> SCREEN_HOME
             else -> key
         }
         navButtons.forEach { (name, item) ->
@@ -1342,13 +1350,56 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun openVoice(fromScreen: String) {
+        voiceReturnScreen = fromScreen
+        showScreen(SCREEN_VOICE)
+        (screens[SCREEN_VOICE] as? ScrollView)?.scrollTo(0, 0)
+        voiceUi?.refresh()
+    }
+
+    private fun buildVoiceScreen(): ScrollView = scrollScreen {
+        addView(header(
+            "Voz",
+            "Texto y efectos por el altavoz del móvil servidor."
+        ))
+        voiceUi = VoiceUi(this@MainActivity, repository).also {
+            it.build(this)
+        }
+        addView(secondaryButton("Volver") {
+            showScreen(voiceReturnScreen)
+        })
+    }
+
+    private fun openAssistant(fromScreen: String) {
+        assistantReturnScreen = fromScreen
+        showScreen(SCREEN_ASSISTANT)
+        (screens[SCREEN_ASSISTANT] as? ScrollView)?.scrollTo(0, 0)
+        assistantUi?.refresh()
+    }
+
+    private fun buildAssistantScreen(): ScrollView = scrollScreen {
+        addView(header(
+            "Asistente",
+            "LLM ligero local en el móvil servidor."
+        ))
+        assistantUi = AssistantUi(this@MainActivity, repository).also {
+            it.build(this)
+        }
+        addView(secondaryButton("Volver") {
+            showScreen(assistantReturnScreen)
+        })
+    }
+
     /** Navega a un servicio por id (Inicio/catálogo/búsqueda). */
     private fun openService(serviceId: String, fromScreen: String) {
         when (serviceId) {
             "drive" -> showScreen(SCREEN_GALLERY)
             "notas" -> openNotes(fromScreen)
+            "voz" -> openVoice(fromScreen)
+            "asistente" -> openAssistant(fromScreen)
             "sensores" -> openSensors(fromScreen)
-            "copias" -> showScreen(SCREEN_BACKUPS)
+            // Legacy: Música/Documentos son funciones de NestStore,
+            // ya no servicios separados del catálogo.
             "musica", "documentos" -> {
                 showScreen(SCREEN_SETTINGS)
                 settingsScaffolds[
@@ -2242,8 +2293,8 @@ class MainActivity : Activity() {
                                         if (action == "open" &&
                                             entry.id in setOf(
                                                 "sensores", "notas",
-                                                "musica", "documentos",
-                                                "copias", "drive")) {
+                                                "voz", "asistente",
+                                                "drive")) {
                                             // Abrir navega a la
                                             // pantalla del servicio,
                                             // no un toast resumen.
@@ -4350,6 +4401,14 @@ class MainActivity : Activity() {
             showScreen(notesReturnScreen)
             return
         }
+        if (currentScreen == SCREEN_VOICE) {
+            showScreen(voiceReturnScreen)
+            return
+        }
+        if (currentScreen == SCREEN_ASSISTANT) {
+            showScreen(assistantReturnScreen)
+            return
+        }
         if (screens[SCREEN_GALLERY]?.visibility == View.VISIBLE &&
             galleryScreen?.handleBack() == true
         ) return
@@ -4878,6 +4937,8 @@ class MainActivity : Activity() {
         private const val SCREEN_SETTINGS = "ajustes"
         private const val SCREEN_SENSORS = "sensores"
         private const val SCREEN_NOTES = "notas"
+        private const val SCREEN_VOICE = "voz"
+        private const val SCREEN_ASSISTANT = "asistente"
         private const val UPDATE_CHECK_DELAY_MS = 4_000L
         private const val STATE_SCREEN = "state_screen"
         private const val STATE_SYNC_SCROLL = "state_sync_scroll"

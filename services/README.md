@@ -14,13 +14,17 @@ duplicar lógica; el tarball del servidor los incluye ahí):
 | Servicio | Entrada | Qué hace |
 |---|---|---|
 | Notas | `examples/notes_service.py` | Notas de texto propias |
-| Música | `examples/musica_service.py` | Índice de audio + streaming vía Drive |
-| Documentos | `examples/documentos_service.py` | Buscar/abrir documentos vía Drive |
+| Voz | `examples/voz_service.py` | TTS por el altavoz del servidor + efectos sintetizados `[ding]`, `[applause]`, 🔔… |
+| Asistente | `examples/asistente_service.py` | LLM local Qwen3-0.6B Q4_K_M con llama.cpp, bajo demanda |
 | Sensores | `examples/sensores_service.py` | Batería/temperatura/almacenamiento si el SO los expone |
-| Copias | `examples/copias_service.py` | Estado de copias, solo lectura |
+
+Música, Documentos y Copias ya no son servicios separados: son
+funciones de NestStore (reproductor/visor y pantalla de copias), sin
+duplicar un proceso índice/estado. Sus datos y concesiones
+familiares legacy se conservan.
 
 Base común: `examples/service_common.py` (auth Bearer por servicio,
-snapshot acotado de solo lectura; nunca frase maestra ni BD).
+nunca frase maestra ni BD).
 
 - `notas/service.json.example`: manifiesto editable de ejemplo.
   Al instalar, el bootstrap deja una copia en
@@ -33,3 +37,20 @@ con `id`, `command` (argv, sin shell; placeholders `{python}`,
 rechazan. Límites honestos: sin root no hay namespaces/cgroups
 duros en Android; presupuestos RAM/CPU orientativos (ver
 `docs/instalacion.md`). Instala solo manifiestos de confianza.
+
+## Voz y Asistente: dependencias en Termux
+
+```sh
+pkg install espeak pulseaudio llama-cpp
+```
+
+- Voz: eSpeak NG (GPL-3.0+) genera WAV y PulseAudio/OpenSL ES lo
+  reproduce en el servidor. Efectos sintetizados en el propio
+  código (CC0): `[ding]` 🔔, `[applause]` 👏, `[drum]` 🥁,
+  `[fanfare]` 🎺, `[alarm]` ⏰, `[boom]` 💥, `[rain]` 🌧️,
+  `[success]` ✅, `[error]` ❌, `[pause]` ⏸️.
+- Asistente: Qwen3-0.6B Q4_K_M (Apache-2.0, 462 MiB, SHA-256
+  verificado al descargar) con llama.cpp (MIT). Medido en Redmi
+  10C (4 hilos, ctx 1024): 38,7 tok/s de prefill y 20,8 tok/s de
+  generación. Una inferencia cada vez, salida ≤192 tokens y parada
+  por inactividad; el modelo no va en el repo.

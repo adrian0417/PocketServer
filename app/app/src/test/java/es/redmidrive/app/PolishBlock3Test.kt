@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 import es.redmidrive.app.i18n.I18n
 
-/** v1.50.0: descubrimiento/setup textos ES/EN. */
+/** v1.51.2: descubrimiento/setup textos ES/EN. */
 class PolishBlock3Test {
     @Test
     fun discoveryAndPairingEnglish() {
@@ -13,7 +13,7 @@ class PolishBlock3Test {
         assertEquals("Pin this server", en("Fijar servidor"))
         assertFalse(I18n.hasSpanishResidual(en(
             "NestStore encontrado por mDNS en " +
-                "http://192.168.1.50:8080 (servidor v1.34.0). " +
+                "http://192.168.1.50:8080 (servidor v1.35.2). " +
                 "Introduce la frase maestra en Ajustes → " +
                 "Seguridad para emparejar este teléfono.")))
         assertFalse(I18n.hasSpanishResidual(en(

@@ -94,7 +94,7 @@ data class ServiceEntry(
     val maxConcurrency: Long,
     val proxyPath: String,
     val lastError: String,
-    // Catálogo instalable (v1.35.0 / servidor 1.24.0). Servidores
+    // Catálogo instalable (v1.35.2 / servidor 1.24.0). Servidores
     // anteriores no mandan estos campos: degradan a no instalado.
     val installed: Boolean = false,
     val enabled: Boolean = false,
@@ -133,9 +133,7 @@ data class ServiceEntry(
     /** Ruta raíz del servicio tras el proxy autenticado. */
     fun openPath(): String = when (id) {
         "notas" -> "notes"
-        "musica" -> "tracks"
-        "documentos" -> "docs"
-        "sensores", "copias" -> "status"
+        "voz", "asistente", "sensores" -> "status"
         else -> ""
     }
 

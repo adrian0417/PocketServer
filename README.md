@@ -1,6 +1,8 @@
 # PocketServer
 
-[English](README.en.md) · **Estado: código publicado en GitHub (adrian0417/PocketServer), licencia Apache-2.0 (ver `LICENSE`, `NOTICE` y `docs/publicacion.md`).**
+[English](README.en.md) · **Estado: código publicado en GitHub
+(adrian0417/PocketServer), licencia Apache-2.0 (ver `LICENSE`,
+`NOTICE` y `docs/publicacion.md`).**
 
 **PocketServer** es la plataforma genérica: convierte un móvil
 antiguo reutilizado (o un Linux cualquiera) en servidor doméstico
@@ -8,15 +10,15 @@ configurable, sin root, sin abrir el router y sin cuentas de
 terceros. **NestStore viene instalado por defecto** como servicio
 residente de archivos/fotos (subida automática, galería, álbumes y
 copias incrementales opcionalmente cifradas). El resto del catálogo
-—Notas, Música, Documentos, Sensores, Copias y servicios propios
+—Notas, Voz, Asistente, Sensores y servicios propios
 por manifiesto— se instala, activa, desactiva y configura según
 necesidad. Incluye web LAN equivalente y español/English en las
 superficies principales.
 
 | Componente | Versión | Qué es |
 |---|---|---|
-| `app/` | 1.50.0 (versionCode 69) | Cliente Android Kotlin, minSdk 29 |
-| `server/` | 1.34.0 (schema v19) | Servidor Python solo-stdlib (Pillow opcional), Termux/Linux |
+| `app/` | 1.51.2 (versionCode 69) | Cliente Android Kotlin, minSdk 29 |
+| `server/` | 1.35.2 (schema v19) | Servidor Python solo-stdlib (Pillow opcional), Termux/Linux |
 | `services/` | — | Catálogo/manifiestos de servicios ligeros |
 | `shared/` | API v1 | Contrato y versiones |
 | `docs/` | — | Instalación, publicación, arquitectura |

@@ -133,7 +133,7 @@ class HttpCrudTests(unittest.TestCase):
                              "_neststore._tcp.local")
             self.assertEqual(health["legacy_service_type"],
                              "_redmidrive._tcp.local")
-            self.assertEqual(health["version"], "1.34.0")
+            self.assertEqual(health["version"], "1.35.2")
             self.assertTrue(health["server_id"])
             self.assertEqual(d.request("GET", "/api/stats", auth=False)[0], 401)
             self.assertEqual(d.request("GET", "/api/stats")[0], 200)

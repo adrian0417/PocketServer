@@ -1,5 +1,19 @@
 # Changelog
 
+## App 1.51.2 / Servidor 1.35.2 — 2026-12-14
+
+- Catálogo limpio: NestStore, Notas, Voz, Asistente y Sensores.
+  Música/Documentos/Copias dejan de ser servicios duplicados; son
+  funciones de NestStore y se conservan datos/concesiones legacy.
+- Voz: TTS eSpeak NG + PulseAudio por el altavoz del servidor,
+  cola/parar/velocidad/tono, preset es-ES «tipo Loquendo» libre
+  (no es Loquendo; Piper es_ES queda como opción instalable) y
+  efectos sintetizados CC0 insertables como `[ding]` o 🔔.
+  Volumen del servicio 0–100 persistente (ganancia propia, no
+  cambia el volumen general del móvil), con silencio y prueba.
+- Asistente: Qwen3-0.6B Q4_K_M local con llama.cpp, bajo demanda;
+  medido en Redmi 10C a 20,8 tok/s de generación.
+
 ## Sin publicar — 2026-12-14
 
 - Plataforma renombrada a **PocketServer**: título genérico de

@@ -370,7 +370,7 @@ object ServerDiscovery {
 
     /**
      * Descubrimiento SIN credencial (primera instalación,
-     * v1.50.0): localiza el servidor por última URL/mDNS/
+     * v1.51.2): localiza el servidor por última URL/mDNS/
      * broadcast/escaneo y verifica identidad por /health, sin
      * enviar ninguna credencial. Antes la app pedía la frase
      * maestra antes de buscar, así que un usuario nuevo no podía

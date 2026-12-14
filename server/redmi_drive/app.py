@@ -147,46 +147,9 @@ def build_app(config: Config, clock=time.time) -> DriveApplication:
 
 
 def service_index_provider(db, stats):
-    """Snapshot acotado y de solo lectura para el catálogo de
-    servicios (musica/documentos/copias). El supervisor lo escribe en
-    el directorio del servicio solo si el permiso está concedido; el
-    proceso del servicio nunca abre la BD del Drive."""
-    doc_mimes = ("application/pdf", "text/plain", "text/markdown",
-                 "application/msword",
-                 "application/vnd.openxmlformats-officedocument."
-                 "wordprocessingml.document",
-                 "application/vnd.ms-excel",
-                 "application/vnd.openxmlformats-officedocument."
-                 "spreadsheetml.sheet",
-                 "application/vnd.ms-powerpoint",
-                 "application/vnd.openxmlformats-officedocument."
-                 "presentationml.presentation")
-
-    def items(where, params):
-        with db.connect() as conn:
-            rows = conn.execute(
-                "SELECT id, name, mime, size, created_at FROM files "
-                f"WHERE deleted_at IS NULL AND ({where}) "
-                "ORDER BY name COLLATE NOCASE LIMIT 2000",
-                params).fetchall()
-        return {"items": [dict(row) for row in rows]}
-
-    def provider(sid):
-        if sid == "musica":
-            return items("mime LIKE 'audio/%'", ())
-        if sid == "documentos":
-            marks = ",".join("?" * len(doc_mimes))
-            return items(f"mime IN ({marks}) OR mime LIKE 'text/%'",
-                         doc_mimes)
-        if sid == "copias":
-            current = stats.stats()
-            keys = ("files", "physical_bytes", "unbacked_bytes",
-                    "backup_threshold_bytes", "backup_recommended",
-                    "last_confirmed_backup_at", "disk_free_bytes")
-            return {"backup": {k: current.get(k) for k in keys}}
-        return {}
-
-    return provider
+    """Compatibilidad: ningún servicio del catálogo actual necesita
+    snapshot del Drive; Notas/Voz/Asistente/Sensores son autónomos."""
+    return lambda sid: {}
 
 
 class DriveHTTPServer(ThreadingHTTPServer):

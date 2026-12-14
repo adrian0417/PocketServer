@@ -75,6 +75,7 @@ class Manifest:
     quota_mb: int = 256
     files: dict = field(default_factory=dict)  # ruta relativa -> sha256
     installable: bool = True
+    timeout_seconds: int = 15
 
     def public(self) -> dict:
         return {
@@ -89,6 +90,7 @@ class Manifest:
             "version": self.version, "category": self.category,
             "permissions": list(self.permissions),
             "quota_mb": self.quota_mb, "installable": self.installable,
+            "timeout_seconds": self.timeout_seconds,
             "files_sha256": dict(self.files),
             # command/env no se exponen: rutas locales sin valor para
             # el cliente y superficie de fingerprinting gratuita.
@@ -148,8 +150,8 @@ def validate_manifest(payload) -> Manifest:
 # confianza que el propio código) y el hash detecta corrupción o
 # sustitución del archivo en disco antes de ejecutarlo.
 _COMMON = "examples/service_common.py"
-_COMMON_SHA = ("f1544351cd83331bb800391ac3d74238a0c86bc7b04586254fbf8"
-               "90e0c9fe3cd")
+_COMMON_SHA = ("6d6aef62c5365bcb91f0347c67b9a361"
+               "dc1bd56b689792ce5ae1c16836f0942a")
 CATALOG = [
     {"id": "notas", "name": "Notas", "category": "productividad",
      "version": "1.1.0",
@@ -160,27 +162,26 @@ CATALOG = [
                "e17f320694e32cec5af97c5b06bf12e225c92cab64d7a60da7c10e9"
                "1233caa9b"},
      "permissions": ["data:own"], "quota_mb": 64, "memory_mb": 64},
-    {"id": "musica", "name": "Música", "category": "multimedia",
+    {"id": "voz", "name": "Voz", "category": "multimedia",
      "version": "1.0.0",
-     "description": "Índice y búsqueda del audio del Drive; la "
-                    "reproducción va por la ruta autenticada del "
-                    "Drive, sin copiar audio al servicio.",
-     "entry": "examples/musica_service.py",
-     "files": {"examples/musica_service.py":
-               "e3820a6b5392e4f1f9f30f182f5029bdec9a2108e3a2755f1de2df"
-               "36f653479f", _COMMON: _COMMON_SHA},
-     "permissions": ["data:own", "drive:read-audio"],
-     "quota_mb": 32, "memory_mb": 64, "depends_on": ["drive"]},
-    {"id": "documentos", "name": "Documentos",
-     "category": "productividad", "version": "1.0.0",
-     "description": "Buscar y abrir documentos del Drive (PDF, "
-                    "texto, oficina) sin copiarlos al servicio.",
-     "entry": "examples/documentos_service.py",
-     "files": {"examples/documentos_service.py":
-               "cd14b9acc9dcc7464c65dfec32ea14231b0a4b77539bc7e4f1ef17"
-               "eb907d7e9f", _COMMON: _COMMON_SHA},
-     "permissions": ["data:own", "drive:read-documents"],
-     "quota_mb": 32, "memory_mb": 64, "depends_on": ["drive"]},
+     "description": "Lee texto en voz alta por el altavoz del "
+                    "móvil servidor, con efectos sintetizados "
+                    "insertables como [ding] o 🔔.",
+     "entry": "examples/voz_service.py",
+     "files": {"examples/voz_service.py": "ccbe22e8a6c40c928ab4f830b73d43221af8f963be16adab72169591afa4c15e",
+               _COMMON: _COMMON_SHA},
+     "permissions": ["data:own", "audio:play-server"],
+     "quota_mb": 32, "memory_mb": 96, "timeout_seconds": 30},
+    {"id": "asistente", "name": "Asistente", "category": "ia",
+     "version": "1.0.0",
+     "description": "LLM ligero local Qwen3-0.6B con llama.cpp, "
+                    "bajo demanda y sin nube.",
+     "entry": "examples/asistente_service.py",
+     "files": {"examples/asistente_service.py": "d05ec96f5868bdabccabcb95d9cfd307621f3a9982227179fa929c3fc9c888da",
+               _COMMON: _COMMON_SHA},
+     "permissions": ["data:own", "compute:llm"],
+     "quota_mb": 768, "memory_mb": 1024, "timeout_seconds": 150,
+     "max_concurrency": 1},
     {"id": "sensores", "name": "Sensores", "category": "sistema",
      "version": "1.0.0",
      "description": "Estado del móvil servidor: batería, "
@@ -192,17 +193,6 @@ CATALOG = [
                "2129a1318a", _COMMON: _COMMON_SHA},
      "permissions": ["data:own", "system:read-sensors"],
      "quota_mb": 16, "memory_mb": 48},
-    {"id": "copias", "name": "Copias", "category": "sistema",
-     "version": "1.0.0",
-     "description": "Estado de copias de seguridad (solo lectura): "
-                    "sin respaldar, umbral y última confirmada. "
-                    "Crear/confirmar sigue en la API del Drive.",
-     "entry": "examples/copias_service.py",
-     "files": {"examples/copias_service.py":
-               "5db0f84d3a59f7e8719e809d444cacc324423b68b11d444cdd6311"
-               "5a0bb62c9f", _COMMON: _COMMON_SHA},
-     "permissions": ["data:own", "backups:read"],
-     "quota_mb": 16, "memory_mb": 48, "depends_on": ["drive"]},
 ]
 
 
@@ -218,7 +208,9 @@ def catalog_manifests(root: Path) -> dict:
             version=entry["version"], category=entry["category"],
             permissions=list(entry["permissions"]),
             quota_mb=entry["quota_mb"], files=dict(entry["files"]),
-            memory_mb=entry.get("memory_mb"))
+            memory_mb=entry.get("memory_mb"),
+            max_concurrency=entry.get("max_concurrency"),
+            timeout_seconds=entry.get("timeout_seconds", 15))
     return manifests
 
 
@@ -539,8 +531,8 @@ class ServiceRuntime:
                 "log_bytes": len(text.encode())}
 
     def _refresh_index(self, sid: str) -> None:
-        """Snapshot de solo lectura para musica/documentos/copias,
-        solo con el permiso concedido; sin permiso va vacío."""
+        """Snapshot legacy de solo lectura; ningún servicio del
+        catálogo actual lo necesita."""
         needed = {"musica": "drive:read-audio",
                   "documentos": "drive:read-documents",
                   "copias": "backups:read"}.get(sid)
@@ -996,7 +988,9 @@ class ServiceRuntime:
                          **({"Content-Type": content_type}
                             if content_type else {})})
             try:
-                with urllib.request.urlopen(request, timeout=15) as resp:
+                with urllib.request.urlopen(
+                        request,
+                        timeout=manifest.timeout_seconds) as resp:
                     return resp.status, resp.read(2 * 1024**2), \
                         resp.headers.get("Content-Type",
                                          "application/json")

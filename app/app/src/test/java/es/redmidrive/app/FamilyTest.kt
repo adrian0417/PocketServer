@@ -43,7 +43,7 @@ class FamilyTest {
         ),
         "services" to listOf(
             mapOf("id" to "notas", "permission" to "edit"),
-            mapOf("id" to "copias", "permission" to "none")
+            mapOf("id" to "voz", "permission" to "none")
         ),
         "remote" to mapOf(
             "mode" to "tailscale",

@@ -181,10 +181,9 @@ object I18n {
         "action.retry" to "Reintentar",
         "service.drive" to "Drive",
         "service.notas" to "Notas",
-        "service.musica" to "Música",
-        "service.documentos" to "Documentos",
+        "service.voz" to "Voz",
+        "service.asistente" to "Asistente",
         "service.sensores" to "Sensores",
-        "service.copias" to "Copias",
         "language.title" to "Idioma",
         "language.system" to "Sistema",
         "language.help" to "Sistema sigue el idioma del dispositivo; Español/English lo fijan en app, web, notificaciones, atajos y widget.",
@@ -282,10 +281,9 @@ object I18n {
         "action.retry" to "Retry",
         "service.drive" to "Drive",
         "service.notas" to "Notes",
-        "service.musica" to "Music",
-        "service.documentos" to "Documents",
+        "service.voz" to "Voice",
+        "service.asistente" to "Assistant",
         "service.sensores" to "Sensors",
-        "service.copias" to "Backups",
         "language.title" to "Language",
         "language.system" to "System",
         "language.help" to "System follows the device language; Español/English pin it in the app, web, notifications, shortcuts and widget.",
@@ -1829,6 +1827,95 @@ object I18n {
 
     /** Diccionario exacto ES->EN de UI hardcodeada (v1.47). */
     private val UI_ES_EN: Map<String, String> = mapOf(
+        // Voz + Asistente v1.51.2
+        "Voz" to "Voice",
+        "Asistente" to "Assistant",
+        "Texto y efectos por el altavoz del móvil servidor." to
+            "Text and effects on the server phone speaker.",
+        "LLM ligero local en el móvil servidor." to
+            "Lightweight local LLM on the server phone.",
+        "Escribe un texto y sonará en el altavoz del móvil servidor. Inserta efectos con botones, como [ding] o 🔔; son sintetizados y libres." to
+            "Write text and it will play on the server phone speaker. Insert effects with the buttons, such as [ding] or 🔔; they are synthesized and free.",
+        "Leyendo estado de Voz…" to "Reading Voice status…",
+        "Escribe lo que debe decir el servidor…" to
+            "Write what the server should say…",
+        "Hablar en el servidor" to "Speak on the server",
+        "Aplicar volumen" to "Apply volume",
+        "Probar volumen" to "Test volume",
+        "Silencio" to "Mute",
+        "Servicio en silencio" to "Service muted",
+        "Volumen del servicio: silencio" to "Service volume: muted",
+        "El volumen es solo de este servicio en el servidor; no cambia el volumen general del móvil." to "Volume applies only to this service on the server; it does not change the phone's overall volume.",
+        "España (tipo Loquendo)" to "Spain (Loquendo-like)",
+        "España clara" to "Spain clear",
+        "España femenina" to "Spain female",
+        "España grave" to "Spain deep",
+        "Voz libre eSpeak NG con acento de España; «tipo Loquendo» imita el estilo, no es Loquendo." to "Free eSpeak NG voice with a Spain accent; “Loquendo-like” imitates the style, it is not Loquendo.",
+        "Parar y vaciar cola" to "Stop and clear queue",
+        "Actualizar estado de Voz" to "Refresh Voice status",
+        "Volumen del servicio: {} de 100" to "Service volume: {} of 100",
+        "Listo para hablar por el altavoz del servidor · volumen {} de 100" to "Ready to speak through the server speaker · volume {} of 100",
+        "Velocidad: {} palabras por minuto" to
+            "Speed: {} words per minute",
+        "Tono: {} de 99" to "Pitch: {} of 99",
+        "Motor de voz no disponible en el servidor. Instala espeak y pulseaudio en Termux." to
+            "Voice engine unavailable on the server. Install espeak and pulseaudio in Termux.",
+        "Hablando en el móvil servidor · {} en cola" to
+            "Speaking on the server phone · {} queued",
+        "{} mensaje(s) en cola" to "{} message(s) queued",
+        "Último aviso: {}" to "Last notice: {}",
+        "Listo para hablar por el altavoz del servidor" to
+            "Ready to speak on the server speaker",
+        "No se pudo leer Voz. {}" to "Could not read Voice. {}",
+        "Enviando al altavoz del servidor…" to
+            "Sending to the server speaker…",
+        "En cola para sonar en el móvil servidor" to
+            "Queued to play on the server phone",
+        "No se pudo hablar. {}" to "Could not speak. {}",
+        "Voz parada y cola vacía" to "Voice stopped and queue cleared",
+        "No se pudo parar. {}" to "Could not stop. {}",
+        "LLM ligero Qwen3-0.6B en el móvil servidor, sin nube. Útil para respuestas cortas; no es un modelo grande." to
+            "Lightweight Qwen3-0.6B LLM on the server phone, no cloud. Useful for short answers; it is not a large model.",
+        "Leyendo estado del Asistente…" to
+            "Reading Assistant status…",
+        "Pregunta algo al asistente…" to "Ask the assistant something…",
+        "Preguntar al asistente" to "Ask the assistant",
+        "Leer la respuesta en el servidor" to
+            "Read the answer on the server",
+        "Descargar modelo del asistente" to
+            "Download assistant model",
+        "Actualizar estado del Asistente" to
+            "Refresh Assistant status",
+        "Descargando modelo Qwen3-0.6B…" to
+            "Downloading Qwen3-0.6B model…",
+        "Falta llama.cpp en Termux: pkg install llama-cpp" to
+            "llama.cpp is missing in Termux: pkg install llama-cpp",
+        "Modelo no instalado. Descarga 462 MiB una vez; después funciona sin nube." to
+            "Model not installed. Download 462 MiB once; then it works without the cloud.",
+        "Listo: Qwen3-0.6B local · medido en Redmi 10C a 20,8 tokens por segundo" to
+            "Ready: local Qwen3-0.6B · measured on Redmi 10C at 20.8 tokens per second",
+        "No se pudo leer el Asistente. {}" to
+            "Could not read the Assistant. {}",
+        "Tú" to "You",
+        "Escribe una pregunta primero." to "Write a question first.",
+        "Pensando en el móvil servidor…" to
+            "Thinking on the server phone…",
+        "Respuesta en {} segundos" to "Answer in {} seconds",
+        "Respuesta lista" to "Answer ready",
+        "El asistente no respondió. {}" to
+            "The assistant did not answer. {}",
+        "Todavía no hay respuesta que leer." to
+            "There is no answer to read yet.",
+        "Leyendo la respuesta en el móvil servidor" to
+            "Reading the answer on the server phone",
+        "No se pudo leer la respuesta. {}" to
+            "Could not read the answer. {}",
+        "No se pudo descargar el modelo. {}" to
+            "Could not download the model. {}",
+        "Abrir Voz" to "Open Voice",
+        "Abrir Asistente" to "Open Assistant",
+        "Instalar Voz" to "Install Voice",
+        "Instalar Asistente" to "Install Assistant",
         // Notas v1.49.0 + histórico reconciliado
         "Guardar nota" to "Save note",
         "Enlace de emparejamiento NestStore" to

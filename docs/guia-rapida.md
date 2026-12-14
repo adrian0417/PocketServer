@@ -33,7 +33,7 @@ Nada sale de casa y no hay que abrir el router.
 - **Galería**: tus fotos del servidor; toca una para verla,
   compartirla o guardarla sin conexión.
 - **Inicio**: buscador (toca un resultado para abrirlo) y
-  servicios (Notas, Música, Documentos, Sensores, Copias…).
+  servicios (Notas, Voz, Asistente, Sensores…).
 - **Álbumes**: selecciona fotos → Añadir a álbum.
 - **Sin Wi-Fi de casa**: la app muestra lo guardado sin
   conexión; lo demás espera a volver a casa. Nada se pierde.
