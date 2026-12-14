@@ -1,0 +1,9 @@
+{
+  "id": "notas-ejemplo",
+  "name": "Notas (copia editable)",
+  "description": "Copia del ejemplo para editar; el builtin notas sigue disponible.",
+  "command": ["{python}", "{root}/examples/notes_service.py"],
+  "on_demand": true,
+  "idle_stop_seconds": 300,
+  "health_path": "/health"
+}

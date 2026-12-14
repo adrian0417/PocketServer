@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NestStore</string>
+    <string name="widget_description">Estado local de sincronización de NestStore</string>
+    <string name="widget_label">Estado NestStore</string>
+    <string name="shortcut_home">Inicio</string>
+    <string name="shortcut_search">Buscar</string>
+    <string name="shortcut_upload">Subir ahora</string>
+    <string name="shortcut_backups">Copias</string>
+    <string name="shortcut_settings">Ajustes</string>
+    <plurals name="files_count">
+        <item quantity="one">%d archivo</item>
+        <item quantity="other">%d archivos</item>
+    </plurals>
+    <plurals name="results_count">
+        <item quantity="one">%d resultado</item>
+        <item quantity="other">%d resultados</item>
+    </plurals>
+</resources>

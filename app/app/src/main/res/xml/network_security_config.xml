@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  El servidor NestStore habla HTTP plano y solo debe alcanzarse por LAN o
+  Tailscale (sin abrir puertos en el router). Android no permite expresar
+  rangos CIDR privados en domain-config, así que el texto plano se habilita
+  aquí y la app lo acota en código (ServerUrl): con http:// solo acepta
+  loopback, IPs privadas RFC1918, link-local, CGNAT 100.64.0.0/10 (Tailscale)
+  o nombres .local / sin dominio. Cualquier otro destino exige https://.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

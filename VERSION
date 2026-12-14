@@ -1,0 +1,10 @@
+# Versionado semántico (SemVer) independiente por componente.
+# Fuente de verdad: app/app/build.gradle.kts y
+# server/redmi_drive/__init__.py; shared/versions.json los refleja
+# y scripts/check-versions.py verifica que coinciden.
+app=1.50.0
+app_version_code=69
+server=1.34.0
+api=v1
+schema=19
+min_server_for_app=1.34.0

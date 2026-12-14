@@ -1,0 +1,36 @@
+name: Release
+# Se dispara con tags app-vX.Y.Z / server-vX.Y.Z. La firma Android
+# exige secretos del forge (NESTSTORE_*); nunca van en el repo.
+# Sin remoto no se ejecuta nada: empaquetar local != publicar.
+on:
+  push:
+    tags: ["app-v*", "server-v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tests + escaneo
+        run: sh scripts/test.sh
+      - name: Empaquetar (con app)
+        env:
+          NESTSTORE_KEYSTORE: ${{ secrets.NESTSTORE_KEYSTORE_PATH }}
+          NESTSTORE_KEYSTORE_PASSWORD: ${{ secrets.NESTSTORE_KEYSTORE_PASSWORD }}
+          NESTSTORE_KEY_ALIAS: ${{ secrets.NESTSTORE_KEY_ALIAS }}
+          NESTSTORE_KEY_PASSWORD: ${{ secrets.NESTSTORE_KEY_PASSWORD }}
+        run: sh scripts/package-release.sh --with-app
+      - name: Publicar artefactos
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/SHA256SUMS
+            dist/RELEASE-NOTES.md
+            dist/server/*.tar.gz
+            dist/*.zip
+            dist/app/*.apk
+            dist/app/*.aab

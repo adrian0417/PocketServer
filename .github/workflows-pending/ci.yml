@@ -1,0 +1,50 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Versiones coherentes
+        run: python3 scripts/check-versions.py
+      - name: Escaneo de secretos/datos/builds
+        run: sh scripts/scan-secrets.sh
+      - name: Tests servidor
+        working-directory: server
+        run: python3 -m unittest discover -s tests
+      - name: Integración temporal clúster + bloque E
+        working-directory: server
+        run: |
+          python3 tools/cluster_integration_test.py
+          python3 tools/block_e_integration_test.py
+      - name: Instalador dry-run + temporal idempotente
+        run: |
+          sh server/install.sh --data-dir /tmp/neststore-data --dry-run
+          sh server/install.sh --data-dir /tmp/neststore-data
+          sh server/install.sh --data-dir /tmp/neststore-data
+      - name: Tarball servidor reproducible
+        run: |
+          sh scripts/build-server.sh
+          sha256sum dist/server/*.tar.gz > /tmp/a.txt
+          sh scripts/build-server.sh
+          sha256sum dist/server/*.tar.gz > /tmp/b.txt
+          diff /tmp/a.txt /tmp/b.txt
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Tests unitarios + APK debug
+        working-directory: app
+        run: ./gradlew testDebugUnitTest assembleDebug
+      - name: AAB release sin firmar (sin keystore en CI)
+        working-directory: app
+        run: ./gradlew bundleRelease

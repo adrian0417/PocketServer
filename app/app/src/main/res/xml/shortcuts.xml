@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="inicio" android:enabled="true"
+        android:icon="@drawable/ic_gallery"
+        android:shortcutShortLabel="@string/shortcut_home"
+        android:shortcutLongLabel="@string/shortcut_home">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="es.redmidrive.app"
+            android:targetClass="es.redmidrive.app.MainActivity">
+            <extra android:name="shortcut" android:value="home" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut android:shortcutId="buscar" android:enabled="true"
+        android:icon="@drawable/ic_search"
+        android:shortcutShortLabel="@string/shortcut_search"
+        android:shortcutLongLabel="@string/shortcut_search">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="es.redmidrive.app"
+            android:targetClass="es.redmidrive.app.MainActivity">
+            <extra android:name="shortcut" android:value="search" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut android:shortcutId="subir" android:enabled="true"
+        android:icon="@drawable/ic_upload"
+        android:shortcutShortLabel="@string/shortcut_upload"
+        android:shortcutLongLabel="@string/shortcut_upload">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="es.redmidrive.app"
+            android:targetClass="es.redmidrive.app.MainActivity">
+            <extra android:name="shortcut" android:value="sync" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut android:shortcutId="copias" android:enabled="true"
+        android:icon="@drawable/ic_backup"
+        android:shortcutShortLabel="@string/shortcut_backups"
+        android:shortcutLongLabel="@string/shortcut_backups">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="es.redmidrive.app"
+            android:targetClass="es.redmidrive.app.MainActivity">
+            <extra android:name="shortcut" android:value="backups" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+</shortcuts>

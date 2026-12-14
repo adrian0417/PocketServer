@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tema oscuro: tambien cuando la preferencia Oscuro fuerza uiMode
+         noche aunque Android este en claro (v1.14.0). Los attrs nativos
+         cubren dialogos, switches, inputs y botones del sistema. -->
+    <style name="Theme.NestStore" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorPrimary">#7FC4F0</item>
+        <item name="android:colorAccent">#7FC4F0</item>
+        <item name="android:colorControlNormal">#AFC3D1</item>
+        <item name="android:colorControlActivated">#7FC4F0</item>
+        <item name="android:colorControlHighlight">#173F5E</item>
+        <item name="android:textColorPrimary">#EAF2F7</item>
+        <item name="android:textColorSecondary">#AFC3D1</item>
+        <item name="android:textColorHint">#AFC3D1</item>
+        <item name="android:windowBackground">@drawable/splash_background</item>
+        <item name="android:statusBarColor">#0D141B</item>
+        <item name="android:navigationBarColor">#17222C</item>
+    </style>
+
+    <!-- Paletas Aurora (v1.16.0): mismos nombres en claro/oscuro;
+         attachBaseContext envuelve el contexto con el estilo de la
+         paleta elegida para que diálogos y controles nativos la sigan.
+         Valores espejo de assets/theme-tokens.csv. -->
+    <style name="Theme.NestStore.Palette.Default" parent="Theme.NestStore">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorPrimary">#7FC4F0</item>
+        <item name="android:colorAccent">#7FC4F0</item>
+        <item name="android:colorControlNormal">#AFC3D1</item>
+        <item name="android:colorControlActivated">#7FC4F0</item>
+        <item name="android:colorControlHighlight">#173F5E</item>
+        <item name="android:textColorPrimary">#EAF2F7</item>
+        <item name="android:textColorSecondary">#AFC3D1</item>
+        <item name="android:textColorHint">#AFC3D1</item>
+        <item name="android:statusBarColor">#0D141B</item>
+        <item name="android:navigationBarColor">#17222C</item>
+    </style>
+    <style name="Theme.NestStore.Palette.Oceano" parent="Theme.NestStore">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorPrimary">#7ED3E0</item>
+        <item name="android:colorAccent">#7ED3E0</item>
+        <item name="android:colorControlNormal">#A8C8CE</item>
+        <item name="android:colorControlActivated">#7ED3E0</item>
+        <item name="android:colorControlHighlight">#0B3D47</item>
+        <item name="android:textColorPrimary">#E6F4F6</item>
+        <item name="android:textColorSecondary">#A8C8CE</item>
+        <item name="android:textColorHint">#A8C8CE</item>
+        <item name="android:statusBarColor">#081A1F</item>
+        <item name="android:navigationBarColor">#10262D</item>
+    </style>
+    <style name="Theme.NestStore.Palette.Bosque" parent="Theme.NestStore">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorPrimary">#A5D68F</item>
+        <item name="android:colorAccent">#A5D68F</item>
+        <item name="android:colorControlNormal">#B2C6A6</item>
+        <item name="android:colorControlActivated">#A5D68F</item>
+        <item name="android:colorControlHighlight">#24471B</item>
+        <item name="android:textColorPrimary">#EAF3E4</item>
+        <item name="android:textColorSecondary">#B2C6A6</item>
+        <item name="android:textColorHint">#B2C6A6</item>
+        <item name="android:statusBarColor">#0E1A0D</item>
+        <item name="android:navigationBarColor">#182818</item>
+    </style>
+    <style name="Theme.NestStore.Palette.Atardecer" parent="Theme.NestStore">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorPrimary">#FFAB91</item>
+        <item name="android:colorAccent">#FFAB91</item>
+        <item name="android:colorControlNormal">#D3B3B0</item>
+        <item name="android:colorControlActivated">#FFAB91</item>
+        <item name="android:colorControlHighlight">#5A241C</item>
+        <item name="android:textColorPrimary">#F9E8E4</item>
+        <item name="android:textColorSecondary">#D3B3B0</item>
+        <item name="android:textColorHint">#D3B3B0</item>
+        <item name="android:statusBarColor">#1D1016</item>
+        <item name="android:navigationBarColor">#2B1A22</item>
+    </style>
+</resources>

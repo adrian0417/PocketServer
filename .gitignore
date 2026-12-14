@@ -1,0 +1,47 @@
+# --- Secretos y credenciales: NUNCA versionar ---
+*.keystore
+*.jks
+keystore.properties
+local.properties
+.env
+.env.*
+!.env.example
+token.txt
+server-id.txt
+*.pem
+*.key
+id_rsa*
+# --- Datos de usuario / servidor en marcha ---
+data/
+drive-data/
+redmi-drive-data/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+objects/
+backups/
+uploads/
+updates/
+*.tar.gz
+*.rdbk
+# --- Builds y artefactos ---
+build/
+app/build/
+app/app/build/
+.gradle/
+dist/
+*.apk
+*.aab
+*.apks
+__pycache__/
+*.pyc
+# --- IDE / SO ---
+.idea/
+*.iml
+.DS_Store
+# Excepciones: plantillas sin secretos
+!app/keystore.properties.example
+neststore-data/
+*.tgz
+*.bundle

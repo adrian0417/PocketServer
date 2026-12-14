@@ -1,0 +1,34 @@
+{
+  "app": {
+    "version": "1.50.0",
+    "version_code": 69,
+    "package": "es.redmidrive.app",
+    "min_sdk": 29,
+    "target_sdk": 35,
+    "min_server_version": "1.34.0"
+  },
+  "server": {
+    "version": "1.34.0",
+    "schema": 19,
+    "python_min": "3.10",
+    "stdlib_only": true,
+    "optional": [
+      "Pillow"
+    ]
+  },
+  "api": {
+    "version": "v1",
+    "stable_prefix": "/api/v1",
+    "alias_prefix": "/api"
+  },
+  "pairing": {
+    "scheme": "neststore://pair",
+    "legacy_scheme": "redmidrive://pair",
+    "contains_secret": false
+  },
+  "discovery": {
+    "mdns": "_neststore._tcp.local",
+    "legacy_mdns": "_redmidrive._tcp.local",
+    "udp_port": 45847
+  }
+}
