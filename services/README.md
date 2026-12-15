@@ -26,9 +26,16 @@ familiares legacy se conservan.
 Base común: `examples/service_common.py` (auth Bearer por servicio,
 nunca frase maestra ni BD).
 
-- `notas/service.json.example`: manifiesto editable de ejemplo.
-  Al instalar, el bootstrap deja una copia en
-  `<data-dir>/services/notas/service.json` (id `notas-ejemplo`).
+Notas (API): `GET/POST /svc/notas/notes` y
+`GET/PUT/PATCH/DELETE /svc/notas/notes/{id}`, con `created_at` y
+`updated_at`. Límites explícitos sin truncado silencioso: 2000
+caracteres por nota y 500 notas (superarlos devuelve 413/409). Los
+ids no se reutilizan tras borrar.
+
+Un manifiesto `notas-ejemplo` de instalaciones antiguas (copia del
+ejemplo que el bootstrap ya no crea) se ignora en el catálogo
+conservando su manifiesto, datos y concesiones en disco; el Notas
+real es el del catálogo builtin.
 
 Añadir un servicio: crea `<data-dir>/services/<id>/service.json`
 con `id`, `command` (argv, sin shell; placeholders `{python}`,

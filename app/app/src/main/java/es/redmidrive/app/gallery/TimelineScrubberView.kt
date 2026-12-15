@@ -22,8 +22,11 @@ import kotlin.math.min
  * escala/opacidad/desplazamiento al tocar, arrastrar y soltar,
  * como Google Fotos. Con el índice del servidor recorre todo el
  * rango hasta lo más antiguo aunque esas secciones sean aún
- * placeholders. Overlay sobre la lista: no reserva espacio ni
- * desplaza las fotos. Un solo dedo arrastra; un segundo dedo
+ * placeholders. La lista reserva un carril propio a la derecha
+ * cuando el asa es visible (v1.62.0): pista, marcas y asa no
+ * invaden las miniaturas; solo la burbuja mes/año se dibuja a la
+ * izquierda del asa mientras se arrastra. Un solo dedo arrastra;
+ * un segundo dedo
  * cancela el arrastre para no competir con la pinza de densidad.
  * Accesible: foco, teclas arriba/abajo y acción de desplazamiento
  * de TalkBack saltan de sección en sección.
@@ -86,7 +89,6 @@ class TimelineScrubberView(context: Context) : View(context) {
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bubblePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val yearPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     init {
         isFocusable = true
@@ -331,7 +333,10 @@ class TimelineScrubberView(context: Context) : View(context) {
         super.onDraw(canvas)
         if (anchors.size < 2 || totalRows <= 1) return
         val theme = context.theme()
-        val centerX = width - context.dp(14).toFloat()
+        // Centro dentro del carril reservado: el asa entera, aun
+        // crecida, queda a la derecha de las miniaturas.
+        val centerX = width -
+            TimelineScrubberLogic.HANDLE_CENTER_FROM_END_DP * densityPx
         val bubble = bubbleAnim
         // Pista fina semitransparente; se refuerza al arrastrar.
         trackPaint.color = theme.outline
@@ -355,10 +360,9 @@ class TimelineScrubberView(context: Context) : View(context) {
                 centerX - context.dp(7), y, centerX, y, trackPaint
             )
         }
-        // Marcas de año sin solapar: punto + año al cambiar de año.
-        yearPaint.color = theme.muted
-        yearPaint.textSize = context.dp(10).toFloat()
-        yearPaint.textAlign = Paint.Align.RIGHT
+        // Marcas de año: punto sobre la pista, dentro del carril.
+        // El año en texto ya lo dan la burbuja y la cabecera
+        // pegajosa; dibujarlo aquí invadía las fotos (v1.62.0).
         for (anchor in TimelineScrubberLogic.yearMarks(
             anchors, totalRows)
         ) {
@@ -369,19 +373,12 @@ class TimelineScrubberView(context: Context) : View(context) {
             )
             trackPaint.alpha = 200
             canvas.drawCircle(centerX, y, context.dp(3).toFloat(), trackPaint)
-            if (dragging || bubble.drawn) {
-                yearPaint.alpha = (255 * max(0.35f, bubble.alpha)).toInt()
-                canvas.drawText(
-                    anchor.year.toString(),
-                    centerX - context.dp(8),
-                    y + context.dp(3),
-                    yearPaint
-                )
-            }
         }
-        // Asa pill con «↕», crece con la burbuja.
+        // Asa pill con «↕», crece con la burbuja sin salir del carril.
         val handleY = yForFraction(fraction)
-        val handleHalfW = context.dp(14).toFloat() * bubble.handleScale
+        val handleHalfW =
+            TimelineScrubberLogic.HANDLE_HALF_WIDTH_DP * densityPx *
+                bubble.handleScale
         val handleHalfH = trackLayout.thumbHalfHeightDp * densityPx *
             bubble.handleScale
         handlePaint.color = theme.primary
@@ -408,11 +405,12 @@ class TimelineScrubberView(context: Context) : View(context) {
             handlePaint.style = Paint.Style.STROKE
             handlePaint.strokeWidth = context.dp(3).toFloat()
             handlePaint.alpha = (90 + 140 * pulse).toInt()
+            // Anillo pegado al asa: tampoco sale del carril.
             val ring = RectF(
-                centerX - handleHalfW - context.dp(5),
-                handleY - handleHalfH - context.dp(5),
-                centerX + handleHalfW + context.dp(5),
-                handleY + handleHalfH + context.dp(5)
+                centerX - handleHalfW - context.dp(2),
+                handleY - handleHalfH - context.dp(2),
+                centerX + handleHalfW + context.dp(2),
+                handleY + handleHalfH + context.dp(2)
             )
             canvas.drawRoundRect(
                 ring, handleHalfW, handleHalfW, handlePaint)

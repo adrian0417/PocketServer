@@ -2,6 +2,7 @@ package es.redmidrive.app
 
 import android.content.Context
 import java.util.concurrent.CancellationException
+import es.redmidrive.app.i18n.I18n
 
 /**
  * Reconciliación local de `taken_at` sin resubir (v1.13.1).
@@ -305,6 +306,48 @@ object TakenAtReconcileLogic {
         }
         summary.error?.let { append(" Error: $it") }
         summary.notes.forEach { append("\n$it") }
+    }
+
+    /**
+     * Resumen guardado (canónico en español) -> idioma actual como
+     * plantilla completa. Sin esto, la traducción por fragmentos
+     * mezclaba «Fechas originales… on the server» (captura v1.52.0).
+     */
+    fun displaySummary(
+        text: String, locale: String = I18n.current
+    ): String {
+        if (locale != "en" || text.isBlank()) return text
+        val match = Regex(
+            """^(Recuperación de fechas cancelada\. )?""" +
+                """Fechas originales: (\d+) actualizados, """ +
+                """(\d+) ya correctos, (\d+) no encontrados """ +
+                """en el servidor( \(nada que enviar\))?\.(.*)$""",
+            RegexOption.DOT_MATCHES_ALL
+        ).matchEntire(text.trim()) ?: return I18n.translateUiText(
+            text, locale)
+        val suffix = match.groupValues[6]
+            .replace(
+                Regex(""" SHA-256 calculado en (\d+) archivos locales\."""),
+                " SHA-256 computed for $1 local files.")
+            .replace(
+                Regex(""" (\d+) no se pudieron leer\."""),
+                " $1 could not be read.")
+            .replace(
+                Regex(
+                    """ (\d+) cambiaron durante la pasada y se omitieron\."""),
+                " $1 changed during the pass and were skipped.")
+        return buildString {
+            if (match.groupValues[1].isNotBlank()) {
+                append("Date recovery cancelled. ")
+            }
+            append(I18n.t(
+                "dates.summary", locale, match.groupValues[2],
+                match.groupValues[3], match.groupValues[4]))
+            if (match.groupValues[5].isNotBlank()) {
+                append(" (nothing to send)")
+            }
+            append(".").append(suffix)
+        }
     }
 }
 

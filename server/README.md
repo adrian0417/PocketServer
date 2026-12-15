@@ -1,4 +1,4 @@
-# PocketServer Server (NestStore por defecto) 1.33.0 (fase 4 bloque E: fiabilidad/publicación local)
+# PocketServer Server (NestStore por defecto) 1.35.2
 
 Experiencia (1.32.0, schema v19): recuerdos y álbumes
 inteligentes editables con reglas y overrides, personas manuales
@@ -149,7 +149,10 @@ secretos en el QR, migración/importación dry-run
 manifiesto declarativo, directorio/puerto loopback/logs propios,
 arranque bajo demanda por API/proxy `/svc/{id}/...`, parada idle,
 health, backoff, dependencias y token por servicio fuera del
-manifiesto. Drive es el servicio residente; `notas` es el ejemplo.
+manifiesto. Drive (NestStore) es el servicio residente; el catálogo
+actual es Notas, Voz, Asistente y Sensores. Música, Documentos y
+Copias son funciones de NestStore sin proceso/índice propio, con
+datos y concesiones legacy conservados.
 No es Docker: sin root no hay namespaces/cgroups duros en Android;
 proot/podman opcionales y no usados. Sin cambios de schema.
 
@@ -215,7 +218,7 @@ Se mantienen los endpoints usados por la APK v1.1.0 y la web:
 `GET /health` (service/server_id/version/service_type), `GET /api/stats`,
 subida reanudable `POST/PATCH/GET /api/uploads...`, `complete` idempotente,
 deduplicación por SHA-256, listado/descarga/miniatura/preview y backups.
-La versión anunciada en `/health` es `1.13.0`.
+La versión anunciada en `/health` es la del servidor (`1.35.2`).
 
 ## Seguridad y dispositivos (1.7.0)
 

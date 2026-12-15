@@ -55,8 +55,11 @@ object Responsive {
      * grande la celda crece (el nombre necesita sitio) y salen menos
      * columnas; nunca menos de 2 ni más de 6.
      */
-    fun galleryColumns(window: Window): Int {
-        val available = window.widthDp - 2 * screenPaddingDp(window)
+    fun galleryColumns(
+        window: Window,
+        scrubberLane: Boolean = false
+    ): Int {
+        val available = galleryAvailableWidthDp(window, scrubberLane)
         val spacing = gallerySpacingDp(window)
         val minCell = if (window.largeFont) 118 else 98
         val columns = floor((available + spacing).toDouble() / (minCell + spacing))
@@ -64,12 +67,50 @@ object Responsive {
         return columns.coerceIn(2, 6)
     }
 
-    fun gallerySpacingDp(window: Window): Int =
-        if (window.widthDp < 360) 8 else 10
+    /**
+     * Gutter fino entre fotos (v1.62.0): 3 dp en todas las
+     * densidades y anchos. Antes 8–10 dp de spacing más 3 dp de
+     * padding de tarjeta por lado separaban demasiado las
+     * miniaturas; ahora la imagen va a sangre y solo queda esta
+     * línea de fondo entre foto y foto.
+     */
+    const val GALLERY_GUTTER_DP = 3
+
+    fun gallerySpacingDp(window: Window): Int = GALLERY_GUTTER_DP
+
+    /**
+     * Carril propio del scrubber cronológico (v1.62.0): cuando el
+     * asa es visible, la lista reserva este ancho a la derecha y
+     * ninguna miniatura entra en él. El asa (centro a 20 dp del
+     * borde, semiancho máximo ~17 dp al crecer) queda entera
+     * dentro del carril con unos 3 dp de separación de las fotos.
+     */
+    const val SCRUBBER_LANE_DP = 40
+
+    /** Padding derecho de la lista: carril si hay scrubber. */
+    fun galleryRightPaddingDp(
+        window: Window,
+        scrubberVisible: Boolean
+    ): Int = if (scrubberVisible) {
+        maxOf(SCRUBBER_LANE_DP, screenPaddingDp(window))
+    } else {
+        screenPaddingDp(window)
+    }
+
+    /** Ancho útil del grid descontando padding y carril. */
+    fun galleryAvailableWidthDp(
+        window: Window,
+        scrubberLane: Boolean = false
+    ): Int = window.widthDp - screenPaddingDp(window) -
+        galleryRightPaddingDp(window, scrubberLane)
 
     /** Ancho de celda resultante (dp) para [columns] columnas. */
-    fun galleryCellWidthDp(window: Window, columns: Int): Int {
-        val available = window.widthDp - 2 * screenPaddingDp(window)
+    fun galleryCellWidthDp(
+        window: Window,
+        columns: Int,
+        scrubberLane: Boolean = false
+    ): Int {
+        val available = galleryAvailableWidthDp(window, scrubberLane)
         val spacing = gallerySpacingDp(window)
         return ((available - spacing * (columns - 1)) / columns).coerceAtLeast(72)
     }
@@ -103,29 +144,41 @@ object Responsive {
 
     /** Alto reservado a la etiqueta (11 sp) según la escala de fuente. */
     fun navLabelHeightDp(window: Window): Int =
-        ceil(18f * window.fontScale.coerceAtLeast(0.85f)).toInt()
+        ceil(20f * window.fontScale.coerceAtLeast(0.85f)).toInt()
 
     /**
      * Alto intrínseco de un destino de navegación: padding vertical del
-     * destino (7+7) + icono (24) + separación (3) + etiqueta escalada.
+     * destino (5+5) + icono (24) + separación (2) + etiqueta escalada.
      * La píldora seleccionada es el fondo de este destino, así que debe
      * caber entero dentro del área útil de la barra.
      */
     fun navItemContentHeightDp(window: Window): Int =
-        7 + 24 + 3 + navLabelHeightDp(window) + 7
+        5 + 24 + 2 + navLabelHeightDp(window) + 5
+
+    // Chrome vertical completo de la barra inferior. La cápsula de
+    // servicios+NestStore añade márgenes y padding propios: si no se
+    // reservan aquí, sus destinos quedan recortados aunque Home y
+    // Settings (fuera de la cápsula) se vean bien (captura v1.55.0).
+    const val NAV_BAR_TOP_PADDING_DP = 4
+    const val NAV_BAR_BOTTOM_PADDING_DP = 4
+    const val NAV_CAPSULE_MARGIN_DP = 3
+    const val NAV_CAPSULE_PADDING_DP = 3
 
     /**
-     * Alto útil de la barra inferior sin el inset del sistema: padding
-     * vertical de la barra (6+6) + destino completo, con mínimos 72/80 dp.
+     * Alto útil de la barra inferior sin el inset del sistema:
+     * padding de barra + márgenes/padding de cápsula + destino
+     * completo. Es el alto que necesita el destino más exigente
+     * (el de dentro de la cápsula), no solo Home/Settings.
      */
-    fun navBarHeightDp(window: Window): Int = maxOf(
-        if (window.largeFont) 80 else 72,
-        6 + navItemContentHeightDp(window) + 6
-    )
+    fun navBarHeightDp(window: Window): Int =
+        NAV_BAR_TOP_PADDING_DP + NAV_CAPSULE_MARGIN_DP +
+            NAV_CAPSULE_PADDING_DP + navItemContentHeightDp(window) +
+            NAV_CAPSULE_PADDING_DP + NAV_CAPSULE_MARGIN_DP +
+            NAV_BAR_BOTTOM_PADDING_DP
 
     /** Padding inferior de la barra: respiro propio + inset real. */
     fun navBarBottomPaddingDp(insetBottomDp: Int): Int =
-        6 + insetBottomDp.coerceAtLeast(0)
+        NAV_BAR_BOTTOM_PADDING_DP + insetBottomDp.coerceAtLeast(0)
 
     /**
      * Alto total de la barra inferior. El inset se suma una sola vez al

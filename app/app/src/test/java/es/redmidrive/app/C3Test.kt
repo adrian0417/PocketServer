@@ -8,7 +8,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import es.redmidrive.app.c3.BackupCryptoLogic
 import es.redmidrive.app.c3.DeviceProfileLogic
-import es.redmidrive.app.c3.PeopleLogic
 import es.redmidrive.app.c3.ScheduleLogic
 
 /** Bloque C3 (v1.27.0): lógica pura de copia cifrada/programada,
@@ -44,8 +43,16 @@ class C3Test {
             "Viejo", "revoked", 0, null).contains("revocado"))
     }
 
-    @Test fun peopleDisabledByDesign() {
-        assertFalse(PeopleLogic.ENABLED)
-        assertTrue(PeopleLogic.EXPLANATION.contains("biométric"))
+    @Test fun profileLineIsHumanAndLocalized() {
+        val line = DeviceProfileLogic.profileLine(
+            mapOf(
+                "mode" to "only_selected", "folder_count" to 2,
+                "categories" to listOf("image", "video"),
+                "auto_upload" to true),
+            "Viajes")
+        assertTrue(line, line.contains("solo lo elegido"))
+        assertTrue(line, line.contains("destino: Viajes"))
+        assertFalse(line.contains("only_selected"))
+        assertFalse(line.contains("{"))
     }
 }

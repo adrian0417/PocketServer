@@ -1,5 +1,7 @@
 package es.redmidrive.app.settings
 
+import es.redmidrive.app.i18n.I18n
+
 /**
  * Plataforma portable + catálogo de servicios ligeros (v1.24.0,
  * servidor 1.18.0): parseo puro de GET /api/v1/platform y
@@ -24,24 +26,69 @@ data class PlatformSummary(
     val isolation: String,
     val network: String
 ) {
-    fun formatLines(): List<String> = buildList {
-        add("Servidor $serverVersion · adaptador $adapter · API $apiVersion")
-        add("Perfil $profile ($profileSource): concurrencia " +
-            "$maxConcurrentRequests · subidas en paralelo " +
-            "$maxParallelUploads · parada idle ${idleStopSeconds / 60} min")
-        add("Presupuesto orientativo: RAM Drive ~$budgetRamMb MiB · " +
-            "servicio ~$serviceMemoryMb MiB")
-        if (budgetBattery.isNotBlank()) add("Batería: $budgetBattery")
-        add("Cuota configurada ${configuredQuotaBytes / 1073741824} GiB · " +
-            "recomendada por perfil ${recommendedQuotaBytes / 1073741824} GiB")
+    /**
+     * Texto para Ajustes, localizado vía [I18n]: sin rutas, sin
+     * estados crudos del servidor (running/stopped), sin bytes y
+     * sin frases del servidor que quedarían en un solo idioma.
+     */
+    fun formatPlatformLines(): List<String> = buildList {
+        add(I18n.t("platform.server", I18n.current, serverVersion))
+        val profileName = I18n.t(
+            when (profile.lowercase()) {
+                "low", "ligero", "light" -> "platform.profile.low"
+                "balanced", "medium", "equilibrado" ->
+                    "platform.profile.balanced"
+                "high", "potente" -> "platform.profile.high"
+                "auto" -> "platform.profile.auto"
+                else -> "platform.profile.other"
+            })
+        val source = when (profileSource.lowercase()) {
+            "auto", "automatic" -> I18n.t("platform.source.auto")
+            "manual", "configured", "user" ->
+                I18n.t("platform.source.manual")
+            else -> null
+        }
+        add(
+            if (source == null) {
+                I18n.t("platform.profile_plain", I18n.current,
+                    profileName)
+            } else {
+                I18n.t("platform.profile", I18n.current,
+                    profileName, source)
+            })
+        add(I18n.t(
+            "platform.concurrency", I18n.current,
+            I18n.formatNumber(maxConcurrentRequests),
+            I18n.formatNumber(maxParallelUploads),
+            if (idleStopSeconds > 0) {
+                I18n.t("platform.idle_stop", I18n.current,
+                    I18n.formatNumber(idleStopSeconds / 60))
+            } else {
+                I18n.t("platform.idle_never")
+            }))
+        add(I18n.t(
+            "platform.budget", I18n.current,
+            I18n.formatBytes(budgetRamMb * 1048576),
+            I18n.formatBytes(serviceMemoryMb * 1048576)))
+        add(I18n.t(
+            "platform.quota", I18n.current,
+            I18n.formatBytes(configuredQuotaBytes),
+            I18n.formatBytes(recommendedQuotaBytes)))
         if (services.isEmpty()) {
-            add("Sin catálogo de servicios (servidor anterior a 1.18.0).")
-        } else {
-            add("Servicios ligeros sin root:")
+            add(I18n.t("platform.no_catalog"))
+        }
+        if (isolation.isNotBlank() || network.isNotBlank()) {
+            add(I18n.t("platform.isolation"))
+        }
+    }
+
+    /** Compatibilidad/tests: plataforma + detalle completo. */
+    fun formatLines(): List<String> = buildList {
+        addAll(formatPlatformLines())
+        if (services.isNotEmpty()) {
+            add(I18n.t("platform.services_title"))
             services.forEach { add("• " + it.formatLine()) }
         }
-        if (isolation.isNotBlank()) add(isolation)
-        if (network.isNotBlank()) add(network)
     }
 
     /** Solo servicios no residentes se pueden arrancar/parar desde la app. */
@@ -108,25 +155,54 @@ data class ServiceEntry(
 ) {
     val isRunning: Boolean get() = status == "running"
 
-    val stateLabel: String get() = when {
-        id == "drive" -> "residente"
-        !installed -> "disponible"
-        !enabled -> "instalado · desactivado"
-        else -> "instalado · $status"
+    /** Nombre visible localizado para los servicios conocidos. */
+    val displayName: String get() = when (id) {
+        "drive", "notas", "voz", "asistente", "sensores" ->
+            I18n.t("service.$id")
+        else -> name
     }
+
+    val stateLabel: String get() = I18n.t(when {
+        id == "drive" -> "service.state.resident"
+        !installed -> "service.state.available"
+        !enabled -> "service.state.installed_off"
+        isRunning -> "service.state.installed_on"
+        else -> "service.state.installed_stopped"
+    })
 
     /** Acciones del catálogo según estado (sin Drive residente). */
     fun catalogActions(): List<Pair<String, String>> = when {
         id == "drive" -> emptyList()
-        !installed -> listOf("install" to "Instalar $name")
+        !installed -> listOf(
+            "install" to I18n.t(
+                "service.action.install", I18n.current, displayName))
         else -> buildList {
-            if (enabled && !isRunning) add("start" to "Arrancar $name")
-            if (isRunning) add("stop" to "Parar $name")
-            if (enabled) add("open" to "Abrir $name")
-            add(if (enabled) "disable" to "Desactivar $name"
-                else "enable" to "Activar $name")
-            if (updateAvailable) add("update" to "Actualizar $name")
-            add("uninstall" to "Desinstalar $name (conserva datos)")
+            if (enabled && !isRunning) add(
+                "start" to I18n.t(
+                    "service.action.start", I18n.current, displayName))
+            if (isRunning) add(
+                "stop" to I18n.t(
+                    "service.action.stop", I18n.current, displayName))
+            if (enabled) add(
+                "open" to I18n.t(
+                    "service.action.open", I18n.current, displayName))
+            add(
+                if (enabled) {
+                    "disable" to I18n.t(
+                        "service.action.disable", I18n.current,
+                        displayName)
+                } else {
+                    "enable" to I18n.t(
+                        "service.action.enable", I18n.current,
+                        displayName)
+                })
+            if (updateAvailable) add(
+                "update" to I18n.t(
+                    "service.action.update", I18n.current, displayName))
+            add(
+                "uninstall" to I18n.t(
+                    "service.action.uninstall", I18n.current,
+                    displayName))
         }
     }
 
@@ -138,27 +214,64 @@ data class ServiceEntry(
     }
 
     fun formatLine(): String = buildString {
-        append(name).append(" — ").append(stateLabel)
-        if (healthy) append(" · sano")
-        if (onDemand) append(" · bajo demanda")
-        if (autostart && id != "drive") append(" · residente")
-        append(" · idle ${idleStopSeconds / 60} min")
-        append(" · ~$memoryMb MiB · conc. $maxConcurrency")
-        if (version.isNotBlank()) append(" · v").append(version)
-        if (category.isNotBlank()) append(" · ").append(category)
+        append(displayName).append(" — ").append(stateLabel)
+        if (healthy) append(" · ").append(I18n.t("service.healthy"))
+        if (onDemand && id != "drive") {
+            append(" · ").append(I18n.t("service.on_demand"))
+        }
+        if (idleStopSeconds > 0 && id != "drive") {
+            append(" · ").append(I18n.t(
+                "platform.idle_stop", I18n.current,
+                I18n.formatNumber(idleStopSeconds / 60)))
+        }
+        if (memoryMb > 0) {
+            append(" · ").append(I18n.t(
+                "service.memory", I18n.current,
+                I18n.formatBytes(memoryMb * 1048576)))
+        }
+        if (maxConcurrency > 0) {
+            append(" · ").append(I18n.t(
+                "service.concurrency", I18n.current,
+                I18n.formatNumber(maxConcurrency)))
+        }
+        if (version.isNotBlank()) {
+            append(" · ").append(I18n.t(
+                "service.version", I18n.current, version))
+        }
         if (permissions.isNotEmpty()) {
-            append("\n  Permisos: ").append(permissions.joinToString(", "))
+            val labels = permissions.map { permission ->
+                I18n.t(when (permission) {
+                    "data:own" -> "service.perm.data_own"
+                    "audio:play-server" -> "service.perm.audio_play"
+                    else -> "service.perm.other"
+                })
+            }.distinct()
+            append("\n  ").append(I18n.t(
+                "service.permissions", I18n.current,
+                labels.joinToString(", ")))
         }
         if (quotaMb > 0) {
-            append("\n  Cuota ").append(quotaMb).append(" MiB · datos ")
-                .append(dataBytes / 1024).append(" KiB")
+            append("\n  ").append(I18n.t(
+                "service.space", I18n.current,
+                I18n.formatBytes(dataBytes),
+                I18n.formatBytes(quotaMb * 1048576)))
             if (installed) {
-                append(if (hashVerified) " · hash verificado"
-                       else " · HASH NO VERIFICADO")
+                append(" · ").append(I18n.t(
+                    if (hashVerified) "service.checked"
+                    else "service.unchecked"))
             }
         }
-        if (description.isNotBlank()) append("\n  ").append(description)
-        if (lastError.isNotBlank()) append("\n  Último aviso: ").append(lastError)
+        val knownDescription = when (id) {
+            "drive", "notas", "voz", "asistente", "sensores" ->
+                I18n.t("service.desc.$id")
+            else -> null
+        }
+        if (knownDescription != null) {
+            append("\n  ").append(knownDescription)
+        }
+        if (lastError.isNotBlank()) {
+            append("\n  ").append(I18n.t("service.last_problem"))
+        }
     }
 
     companion object {

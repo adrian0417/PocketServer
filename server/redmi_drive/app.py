@@ -115,8 +115,7 @@ def build_app(config: Config, clock=time.time) -> DriveApplication:
         root=config.root, data_dir=config.data_dir, profile=profile,
         drive_port=config.port, enabled=config.services_enabled,
         idle_stop_seconds=config.service_idle_stop_seconds,
-        adapter=capabilities.adapter,
-        index_provider=service_index_provider(db, stats))
+        adapter=capabilities.adapter)
     experience.runtime = runtime
     # Cómputo distribuido (1.30.0): cola del clúster + servicios en
     # cualquier nodo. Se inyecta en el clúster para gossip/sync.
@@ -144,12 +143,6 @@ def build_app(config: Config, clock=time.time) -> DriveApplication:
         motion=motion, cluster=cluster, compute=compute, family=family,
         block_d=block_d,
     )
-
-
-def service_index_provider(db, stats):
-    """Compatibilidad: ningún servicio del catálogo actual necesita
-    snapshot del Drive; Notas/Voz/Asistente/Sensores son autónomos."""
-    return lambda sid: {}
 
 
 class DriveHTTPServer(ThreadingHTTPServer):
@@ -197,7 +190,7 @@ def main() -> None:
     print(f"Frase maestra: {config.token_path if not os.environ.get('DRIVE_TOKEN') else 'desde DRIVE_TOKEN'}", flush=True)
     def _stop(signum, frame):
         # Parar también los servicios hijos: sin esto, matar el Drive
-        # dejaba el ejemplo huérfano ocupando su puerto loopback.
+        # dejaba el servicio huérfano ocupando su puerto loopback.
         if app.runtime is not None:
             app.runtime.shutdown()
         raise KeyboardInterrupt

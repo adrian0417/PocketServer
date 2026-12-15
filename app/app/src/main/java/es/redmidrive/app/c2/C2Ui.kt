@@ -23,7 +23,10 @@ import es.redmidrive.app.UiKit.primaryButton
 import es.redmidrive.app.UiKit.secondaryButton
 import es.redmidrive.app.UiKit.sectionTitle
 import es.redmidrive.app.UiKit.switchRow
+import es.redmidrive.app.UiLogic
 import es.redmidrive.app.offline.OfflineCache
+import es.redmidrive.app.settings.SectionLoad
+import es.redmidrive.app.settings.SettingsScaffoldLogic
 import es.redmidrive.app.settings.Settings
 import es.redmidrive.app.i18n.I18n
 import es.redmidrive.app.i18n.LangPref
@@ -52,19 +55,54 @@ object C2Ui {
         placesParent: LinearLayout = parent,
         selectiveParent: LinearLayout = parent,
         guestsParent: LinearLayout = parent,
-        miscParent: LinearLayout = parent
+        miscParent: LinearLayout = parent,
+        registerAutoLoad: (
+            SettingsScaffoldLogic.Section, () -> Unit
+        ) -> Unit = { _, _ -> }
     ) {
         fun toast(msg: String) = activity.runOnUiThread {
             Toast.makeText(activity, es.redmidrive.app.UiKit.tr(msg), Toast.LENGTH_LONG).show()
         }
-        fun run(status: TextView, work: () -> String) {
-            status.text = "Trabajando…"
+        fun run(
+            status: TextView, load: SectionLoad? = null,
+            work: () -> String
+        ) {
+            status.text = I18n.t("common.working")
             thread {
-                val msg = runCatching(work).getOrElse {
-                    "Error: ${it.message ?: it.javaClass.simpleName}"
+                val result = runCatching(work)
+                activity.runOnUiThread {
+                    status.text = result.getOrElse {
+                        I18n.t(
+                            "section.load_error", I18n.current,
+                            UiLogic.friendlyError(it.message))
+                    }
+                    if (result.isSuccess) load?.markLoaded()
                 }
-                activity.runOnUiThread { status.text = msg }
             }
+        }
+        /** Carga automática de una tarjeta: loading/error/reintento. */
+        fun autoLoad(
+            status: TextView, load: SectionLoad,
+            section: SettingsScaffoldLogic.Section,
+            work: () -> String
+        ): (Boolean) -> Unit {
+            fun refresh(force: Boolean) {
+                if (!load.begin(force)) return
+                status.text = I18n.t("common.loading")
+                thread {
+                    val result = runCatching(work)
+                    activity.runOnUiThread {
+                        load.finish(result.isSuccess)
+                        status.text = result.getOrElse {
+                            I18n.t(
+                                "section.load_error", I18n.current,
+                                UiLogic.friendlyError(it.message))
+                        }
+                    }
+                }
+            }
+            registerAutoLoad(section) { refresh(false) }
+            return { force -> refresh(force) }
         }
         fun client() = repository.analysisClient()
 
@@ -78,29 +116,67 @@ object C2Ui {
                 "no viaja en enlaces compartidos ni en copias de " +
                 "seguridad. Desactivarlo borra todas las ubicaciones.")
         places.addView(placesStatus)
-        places.addView(activity.secondaryButton(
-            "Ver estado y zonas", R.drawable.ic_gallery) {
-            run(placesStatus) {
-                val st = client().c2Get("locations", "status")
-                if (st["enabled"] != true) {
-                    "Lugares desactivado. ${st["located_files"]} " +
-                        "ubicaciones guardadas."
+        val placesLoad = SectionLoad()
+        val zonesBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        // Sin coordenadas en pantalla: solo «Zona N · X fotos» y,
+        // si Adrian lo pide, abrir esa zona en su app de mapas.
+        val refreshPlaces = autoLoad(
+            placesStatus, placesLoad,
+            SettingsScaffoldLogic.Section.ANALYSIS) {
+            val st = client().c2Get("locations", "status")
+            if (st["enabled"] != true) {
+                activity.runOnUiThread { zonesBox.removeAllViews() }
+                I18n.t(
+                    "places.disabled", I18n.current,
+                    I18n.formatNumber(
+                        (st["located_files"] as? Number)?.toLong()
+                            ?: 0L))
+            } else {
+                val cl = client().c2Get("locations", "clusters")
+                @Suppress("UNCHECKED_CAST")
+                val clusters = cl["clusters"]
+                    as? List<Map<String, Any?>> ?: emptyList()
+                val shown = clusters.take(20)
+                activity.runOnUiThread {
+                    zonesBox.removeAllViews()
+                    shown.forEachIndexed { index, cluster ->
+                        val lat = (cluster["lat"] as? Number)
+                            ?.toDouble()
+                        val lon = (cluster["lon"] as? Number)
+                            ?.toDouble()
+                        if (lat != null && lon != null) {
+                            zonesBox.addView(
+                                activity.secondaryButton(I18n.t(
+                                    "places.open_zone", I18n.current,
+                                    I18n.formatNumber(
+                                        (index + 1).toLong()))) {
+                                    openInMaps(activity, lat, lon)
+                                })
+                        }
+                    }
+                }
+                if (shown.isEmpty()) {
+                    I18n.t("places.empty")
                 } else {
-                    val cl = client().c2Get("locations", "clusters")
-                    @Suppress("UNCHECKED_CAST")
-                    val clusters = cl["clusters"] as? List<Map<String, Any?>>
-                        ?: emptyList()
-                    if (clusters.isEmpty()) {
-                        "Activado, aún sin zonas. Pulsa «Buscar GPS " +
-                            "en mis fotos»."
-                    } else clusters.take(20).joinToString("\n") { c ->
-                        "• Zona ${c["lat"]}, ${c["lon"]}: " +
-                            "${(c["file_count"] as? Number)?.toLong()} fotos"
-                    } + "\nSin mapa online: abre una zona en tu app " +
-                        "de mapas solo si tú lo decides."
+                    shown.mapIndexed { index, cluster ->
+                        "• " + I18n.t(
+                            "places.zone", I18n.current,
+                            I18n.formatNumber((index + 1).toLong()),
+                            I18n.formatNumber(
+                                (cluster["file_count"] as? Number)
+                                    ?.toLong() ?: 0L))
+                    }.joinToString("\n") + "\n" +
+                        I18n.t("places.note")
                 }
             }
+        }
+        places.addView(activity.secondaryButton(
+            "Actualizar", R.drawable.ic_refresh) {
+            refreshPlaces(true)
         })
+        places.addView(zonesBox)
         places.addView(activity.primaryButton(
             "Activar Lugares y buscar GPS", R.drawable.ic_check) {
             AlertDialog.Builder(activity)
@@ -111,26 +187,46 @@ object C2Ui {
                         "viaja en compartidos ni en copias. Puedes " +
                         "desactivarlo y borrar todo cuando quieras.")
                 .setPositiveButton("Activar") { _, _ ->
-                    run(placesStatus) {
+                    run(placesStatus, placesLoad) {
                         client().c2Post(mapOf("enabled" to true),
                             "locations", "settings")
                         val scan = client().c2Post(
                             mapOf("limit" to 500), "locations", "scan")
-                        "Activado. Revisadas ${scan["scanned"]} fotos, " +
-                            "${scan["stored"]} con GPS, " +
-                            "${scan["without_gps"]} sin GPS. " +
-                            "Pulsa «Ver estado y zonas»."
+                        val text = I18n.t(
+                            "places.scanned", I18n.current,
+                            I18n.formatNumber(
+                                (scan["scanned"] as? Number)?.toLong()
+                                    ?: 0L),
+                            I18n.formatNumber(
+                                (scan["stored"] as? Number)?.toLong()
+                                    ?: 0L),
+                            I18n.formatNumber(
+                                (scan["without_gps"] as? Number)
+                                    ?.toLong() ?: 0L))
+                        activity.runOnUiThread {
+                            refreshPlaces(true)
+                        }
+                        text
                     }
                 }
                 .setNegativeButton("Cancelar", null).showTranslated()
         })
         places.addView(activity.secondaryButton(
             "Buscar GPS en más fotos") {
-            run(placesStatus) {
+            run(placesStatus, placesLoad) {
                 val scan = client().c2Post(mapOf("limit" to 500),
                     "locations", "scan")
-                "Revisadas ${scan["scanned"]}, nuevas con GPS " +
-                    "${scan["stored"]}, sin GPS ${scan["without_gps"]}."
+                val text = I18n.t(
+                    "places.scanned", I18n.current,
+                    I18n.formatNumber(
+                        (scan["scanned"] as? Number)?.toLong() ?: 0L),
+                    I18n.formatNumber(
+                        (scan["stored"] as? Number)?.toLong() ?: 0L),
+                    I18n.formatNumber(
+                        (scan["without_gps"] as? Number)?.toLong()
+                            ?: 0L))
+                activity.runOnUiThread { refreshPlaces(true) }
+                text
             }
         })
         places.addView(activity.dangerButton(
@@ -140,12 +236,15 @@ object C2Ui {
                 .setMessage("Se desactivará Lugares y se borrarán " +
                     "todas las zonas guardadas. Las fotos no se tocan.")
                 .setPositiveButton("Borrar") { _, _ ->
-                    run(placesStatus) {
+                    run(placesStatus, placesLoad) {
                         val out = client().c2Post(
                             mapOf("enabled" to false),
                             "locations", "settings")
+                        activity.runOnUiThread {
+                            zonesBox.removeAllViews()
+                        }
                         "Desactivado. Ubicaciones borradas: " +
-                            "${out["deleted_locations"]}."
+                            "${(out["deleted_locations"] as? Number)?.toLong() ?: 0}."
                     }
                 }
                 .setNegativeButton("Cancelar", null).showTranslated()
@@ -162,22 +261,59 @@ object C2Ui {
                     "Wi-Fi; nunca borra de NestStore."
             })
         selective.addView(selectiveStatus)
-        selective.addView(activity.secondaryButton(
-            "Ver fijados y estado", R.drawable.ic_sync) {
-            run(selectiveStatus) {
-                val man = client().c2Get("sync", "selective", "manifest")
-                @Suppress("UNCHECKED_CAST")
-                val pins = man["pins"] as? List<Map<String, Any?>>
-                    ?: emptyList()
-                if (pins.isEmpty()) "Sin carpetas/álbumes fijados."
-                else pins.joinToString("\n") {
-                    "• ${it["target_type"]} ${it["target_id"]} · cuota " +
+        val selectiveLoad = SectionLoad()
+        // Nombres legibles resueltos en el servidor; nunca el id.
+        val refreshSelective = autoLoad(
+            selectiveStatus, selectiveLoad,
+            SettingsScaffoldLogic.Section.SYNC) {
+            val man = client().c2Get("sync", "selective", "manifest")
+            @Suppress("UNCHECKED_CAST")
+            val pins = man["pins"] as? List<Map<String, Any?>>
+                ?: emptyList()
+            if (pins.isEmpty()) {
+                I18n.t("selective.none")
+            } else {
+                val folderNames = runCatching {
+                    client().listFolders().associate {
+                        it.id to it.path
+                    }
+                }.getOrDefault(emptyMap())
+                val albumNames = runCatching {
+                    client().listAlbums().associate {
+                        it.id to it.name
+                    }
+                }.getOrDefault(emptyMap())
+                pins.joinToString("\n") { pin ->
+                    val id = pin["target_id"]?.toString().orEmpty()
+                    val name = if (pin["target_type"] == "album") {
+                        albumNames[id]?.let {
+                            I18n.t(
+                                "selective.album", I18n.current, it)
+                        } ?: I18n.t("selective.album_unknown")
+                    } else {
+                        folderNames[id]?.let {
+                            I18n.t(
+                                "selective.folder", I18n.current, it)
+                        } ?: I18n.t("selective.folder_unknown")
+                    }
+                    "• " + name + " · " + I18n.t(
+                        "selective.quota", I18n.current,
                         UiKit.formatBytes(
-                            (it["quota_bytes"] as? Number)?.toLong() ?: 0)
-                } + "\nArchivos en plan: " +
-                    "${(man["files"] as? List<*>)?.size ?: 0}, fuera " +
-                    "por cuota: ${man["excluded_over_quota"]}."
+                            (pin["quota_bytes"] as? Number)?.toLong()
+                                ?: 0))
+                } + "\n" + I18n.t(
+                    "selective.summary", I18n.current,
+                    I18n.formatNumber(
+                        ((man["files"] as? List<*>)?.size ?: 0)
+                            .toLong()),
+                    I18n.formatNumber(
+                        (man["excluded_over_quota"] as? Number)
+                            ?.toLong() ?: 0L))
             }
+        }
+        selective.addView(activity.secondaryButton(
+            "Actualizar", R.drawable.ic_refresh) {
+            refreshSelective(true)
         })
         selective.addView(activity.primaryButton(
             "Fijar carpeta o álbum…", R.drawable.ic_folder) {
@@ -206,7 +342,7 @@ object C2Ui {
                                     .setItems(quotas.map {
                                         UiKit.formatBytes(it)
                                     }.toTypedArray()) { _, q ->
-                                        run(selectiveStatus) {
+                                        run(selectiveStatus, selectiveLoad) {
                                             client().c2Put(mapOf(
                                                 "target_type" to type,
                                                 "target_id" to id,
@@ -222,12 +358,12 @@ object C2Ui {
                                     }.showTranslated()
                             }.showTranslated()
                     }
-                }.onFailure { toast("Error: ${it.message}") }
+                }.onFailure { toast(UiLogic.friendlyError(it.message)) }
             }
         })
         selective.addView(activity.secondaryButton(
             "Descargar fijados ahora", R.drawable.ic_download) {
-            run(selectiveStatus) {
+            run(selectiveStatus, selectiveLoad) {
                 val man = client().c2Get("sync", "selective", "manifest")
                 @Suppress("UNCHECKED_CAST")
                 val raw = man["files"] as? List<Map<String, Any?>>
@@ -256,7 +392,7 @@ object C2Ui {
         })
         selective.addView(activity.secondaryButton(
             "Quitar todos los fijados") {
-            run(selectiveStatus) {
+            run(selectiveStatus, selectiveLoad) {
                 val pins = client().c2Get("sync", "selective", "pins")
                 @Suppress("UNCHECKED_CAST")
                 val list = pins["pins"] as? List<Map<String, Any?>>
@@ -285,6 +421,26 @@ object C2Ui {
                 "revocación. Solo dentro de tu Wi-Fi; no se abre " +
                 "el router.")
         guests.addView(guestStatus)
+        val guestsLoad = SectionLoad()
+        val refreshGuests = autoLoad(
+            guestStatus, guestsLoad,
+            SettingsScaffoldLogic.Section.SECURITY) {
+            val out = client().c2Get("guests")
+            @Suppress("UNCHECKED_CAST")
+            val list = out["guests"] as? List<Map<String, Any?>>
+                ?: emptyList()
+            if (list.isEmpty()) {
+                I18n.t("guests.none")
+            } else {
+                I18n.t(
+                    "guests.summary", I18n.current,
+                    I18n.formatNumber(list.size.toLong()))
+            }
+        }
+        guests.addView(activity.secondaryButton(
+            "Actualizar", R.drawable.ic_refresh) {
+            refreshGuests(true)
+        })
         guests.addView(activity.primaryButton(
             "Crear invitado…", R.drawable.ic_share) {
             thread {
@@ -307,7 +463,7 @@ object C2Ui {
                                     .setItems(GuestLogic.PERMISSIONS
                                         .map { it.second }
                                         .toTypedArray()) { _, p ->
-                                        run(guestStatus) {
+                                        run(guestStatus, guestsLoad) {
                                             val out = client().c2Post(
                                                 mapOf(
                                                     "name" to "Invitado",
@@ -323,17 +479,12 @@ object C2Ui {
                                                 .toString()
                                             activity.runOnUiThread {
                                                 AlertDialog.Builder(activity)
-                                                    .setTitle(
-                                                        "Token de invitado")
-                                                    .setMessage(
-                                                        "Visible una " +
-                                                        "sola vez. En " +
-                                                        "la misma " +
-                                                        "Wi-Fi, con " +
-                                                        "cabecera " +
-                                                        "Authorization: " +
-                                                        "Bearer …\n\n" +
-                                                        token)
+                                                    .setTitle(I18n.t(
+                                                        "guests.token_title"))
+                                                    .setMessage(I18n.t(
+                                                        "guests.token_msg",
+                                                        I18n.current,
+                                                        token))
                                                     .setPositiveButton(
                                                         "Entendido", null)
                                                     .showTranslated()
@@ -345,11 +496,11 @@ object C2Ui {
                                     }.showTranslated()
                             }.showTranslated()
                     }
-                }.onFailure { toast("Error: ${it.message}") }
+                }.onFailure { toast(UiLogic.friendlyError(it.message)) }
             }
         })
         guests.addView(activity.secondaryButton(
-            "Ver invitados y revocar…") {
+            "Revocar un invitado…") {
             thread {
                 runCatching {
                     val out = client().c2Get("guests")
@@ -358,7 +509,7 @@ object C2Ui {
                         ?: emptyList()
                     activity.runOnUiThread {
                         if (list.isEmpty()) {
-                            guestStatus.text = "Sin invitados."
+                            guestStatus.text = I18n.t("guests.none")
                             return@runOnUiThread
                         }
                         val labels = list.map {
@@ -366,20 +517,21 @@ object C2Ui {
                                 GuestLogic.label(
                                     it["permission"].toString()) +
                                 if (it["revoked_at"] != null)
-                                    " · revocado" else ""
+                                    " · " + I18n.t("guests.revoked")
+                                else ""
                         }
                         AlertDialog.Builder(activity)
                             .setTitle("Invitados (toca para revocar)")
                             .setItems(labels.toTypedArray()) { _, which ->
                                 val id = list[which]["id"].toString()
-                                run(guestStatus) {
+                                run(guestStatus, guestsLoad) {
                                     client().c2Post(emptyMap(),
                                         "guests", id, "revoke")
                                     "Invitado revocado al instante."
                                 }
                             }.showTranslated()
                     }
-                }.onFailure { toast("Error: ${it.message}") }
+                }.onFailure { toast(UiLogic.friendlyError(it.message)) }
             }
         })
         guestsParent.addView(guests)

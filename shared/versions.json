@@ -1,14 +1,14 @@
 {
   "app": {
-    "version": "1.51.2",
-    "version_code": 72,
+    "version": "1.64.0",
+    "version_code": 86,
     "package": "es.redmidrive.app",
     "min_sdk": 29,
     "target_sdk": 35,
-    "min_server_version": "1.35.2"
+    "min_server_version": "1.36.2"
   },
   "server": {
-    "version": "1.35.2",
+    "version": "1.36.2",
     "schema": 19,
     "python_min": "3.10",
     "stdlib_only": true,

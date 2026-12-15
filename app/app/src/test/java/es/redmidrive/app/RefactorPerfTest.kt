@@ -3,6 +3,7 @@ package es.redmidrive.app
 import es.redmidrive.app.gallery.ImageDecodePolicy
 import es.redmidrive.app.settings.DiagnosticsSummary
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -46,9 +47,10 @@ class RefactorPerfTest {
             )
         ))
         assertEquals(485L, summary.liveFiles)
-        assertEquals(listOf("GET /api/stats"), summary.overBudgetRoutes)
+        assertEquals(1, summary.overBudgetCount)
         val text = summary.formatLines().joinToString("\n")
         assertTrue(text.contains("Servidor 1.16.0"))
-        assertTrue(text.contains("Sobre presupuesto: GET /api/stats"))
+        assertTrue(text, text.contains("tarda más de lo deseado"))
+        assertFalse(text.contains("/api/"))
     }
 }

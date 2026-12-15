@@ -424,6 +424,16 @@ class Settings(context: Context) {
         set(value) { prefs.edit().putString(KEY_PENDING_SAVE_FILE, value).commit() }
 
     /** La descarga SAF pendiente es el vídeo de una foto en movimiento. */
+    /** Ids de la selección cuya descarga ZIP SAF está pendiente. */
+    var pendingSaveSelectionIds: List<String>
+        get() = (prefs.getString(KEY_PENDING_SAVE_SELECTION, "") ?: "")
+            .split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        set(value) {
+            prefs.edit()
+                .putString(KEY_PENDING_SAVE_SELECTION, value.joinToString(","))
+                .commit()
+        }
+
     var pendingSaveMotion: Boolean
         get() = prefs.getBoolean(KEY_PENDING_SAVE_MOTION, false)
         set(value) {
@@ -784,6 +794,7 @@ class Settings(context: Context) {
             "pending_version_file_name"
         private const val KEY_PENDING_SAVE_FILE = "pending_save_file_id"
         private const val KEY_PENDING_SAVE_MOTION = "pending_save_motion"
+        private const val KEY_PENDING_SAVE_SELECTION = "pending_save_selection_ids"
         const val ROOT_FOLDER = "__root__"
         private const val KEY_ACTIVATION = "activation_epoch_sec"
         private const val KEY_LAST_SUMMARY = "last_sync_summary"

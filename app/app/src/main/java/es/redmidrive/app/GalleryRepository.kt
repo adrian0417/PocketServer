@@ -569,6 +569,13 @@ class GalleryRepository(
         payload: Map<String, Any?>
     ) = mutate { it.serviceInvokePostMap(serviceId, path, payload) }
 
+    fun serviceInvokeMethodMap(
+        method: String, serviceId: String, path: String,
+        payload: Map<String, Any?>? = null
+    ) = mutate {
+        it.serviceInvokeMethodMap(method, serviceId, path, payload)
+    }
+
     fun stats(onStatus: (String) -> Unit = {}): DriveClient.Stats =
         read(onStatus) { it.stats() }
 

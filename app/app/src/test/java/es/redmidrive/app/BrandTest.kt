@@ -3,7 +3,8 @@ import org.junit.Assert.*
 import org.junit.Test
 class BrandTest {
  @Test fun brandAndAliases() {
-  assertEquals("NestStore", Brand.NAME)
+  assertEquals("PocketServer", Brand.NAME)
+  assertEquals("NestStore", Brand.DEFAULT_SERVICE_NAME)
   assertEquals("_neststore._tcp.", DiscoveryLogic.SERVICE_TYPE)
   assertEquals("_redmidrive._tcp.", DiscoveryLogic.LEGACY_SERVICE_TYPE)
   // Servidor 1.22.0 (service=neststore) y pre-rebrand (redmi-drive).

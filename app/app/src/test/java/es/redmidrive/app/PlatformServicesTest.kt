@@ -87,9 +87,9 @@ class PlatformServicesTest {
     fun formatLinesAreHonestAndSecretFree() {
         val text = PlatformSummary.fromMaps(platformMap(), catalogMap())
             .formatLines().joinToString("\n")
-        assertTrue(text.contains("Perfil low"))
-        assertTrue(text.contains("Notas (ejemplo) — instalado"))
-        assertTrue(text.contains("bajo demanda"))
+        assertTrue(text, text.contains("Perfil ligero"))
+        assertTrue(text, text.contains("Notas — instalado y parado"))
+        assertTrue(text.contains("se enciende al usarlo"))
         assertFalse(text.contains("token", ignoreCase = true))
         assertFalse(text.contains("Bearer"))
     }
@@ -100,7 +100,7 @@ class PlatformServicesTest {
         assertEquals("auto", summary.profile)
         assertTrue(summary.services.isEmpty())
         assertTrue(summary.formatLines().any {
-            it.contains("servidor anterior")
+            it.contains("aún no ofrece el catálogo")
         })
     }
 
@@ -111,7 +111,7 @@ class PlatformServicesTest {
         val voz = summary.services.first { it.id == "voz" }
         assertEquals(listOf("install"),
             voz.catalogActions().map { it.first })
-        assertEquals("disponible", voz.stateLabel)
+        assertEquals("disponible para instalar", voz.stateLabel)
         assertEquals(
             listOf("start", "open", "disable", "uninstall"),
             notas.catalogActions().map { it.first })

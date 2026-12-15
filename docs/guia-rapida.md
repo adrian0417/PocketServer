@@ -70,8 +70,8 @@ Nothing leaves home and you never open your router.
 4. Allow photo access and leave automatic upload on.
 
 Daily use: Gallery for your photos, Home search (tap a result
-to open it), services (Notes, Music, Documents, Sensors,
-Backups), albums via select → Add to album. Away from home,
+to open it), services (Notes, Voice, Assistant, Sensors), albums
+via select → Add to album. Away from home,
 offline-saved items still open and uploads wait. Updates come
 from inside the app. If the server is not found, check it is
 on, plugged in and on the same Wi-Fi. Make an **external

@@ -8,7 +8,6 @@ import android.view.Gravity
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import es.redmidrive.app.UiKit.dp
 import es.redmidrive.app.UiKit.rounded
@@ -98,31 +97,21 @@ class GalleryAdapter(
 
     override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
         val holder: Holder
-        val view: LinearLayout
-        if (convertView is LinearLayout && convertView.tag is Holder) {
+        val view: FrameLayout
+        if (convertView is FrameLayout && convertView.tag is Holder) {
             view = convertView
             holder = convertView.tag as Holder
         } else {
             val theme = context.theme()
+            // Imagen a sangre (v1.62.0): sin tarjeta ni cuadrado
+            // redondeado contenedor, esquinas rectas y sin padding.
+            // El fondo solo se ve mientras carga o en placeholders.
             val image = ImageView(context).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, context.dp(thumbHeightDp)
                 )
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                background = context.rounded(
-                    theme.surfaceVariant, UiKit.Tokens.RADIUS_THUMBNAIL
-                )
-                clipToOutline = true
-                outlineProvider = object : android.view.ViewOutlineProvider() {
-                    override fun getOutline(
-                        v: View, outline: android.graphics.Outline
-                    ) {
-                        outline.setRoundRect(
-                            0, 0, v.width, v.height,
-                        context.dp(UiKit.Tokens.RADIUS_THUMBNAIL).toFloat()
-                        )
-                    }
-                }
+                setBackgroundColor(theme.surfaceVariant)
             }
             val badge = TextView(context).apply {
                 textSize = 11f
@@ -177,24 +166,16 @@ class GalleryAdapter(
                 contentDescription = "Seleccionado"
                 visibility = View.GONE
             }
-            val frame = FrameLayout(context).apply {
+            // Celda solo imagen (v1.29.0): sin nombre ni tamaño;
+            // ambos quedan en detalle y vista lista. Badges y check
+            // van sobre la propia imagen.
+            view = FrameLayout(context).apply {
                 addView(image)
                 addView(badge)
                 addView(star)
                 addView(check)
             }
-            view = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                background = context.rounded(
-                theme.surface, UiKit.Tokens.RADIUS_CARD, theme.outline
-            )
-                // Celda solo imagen (v1.29.0): sin nombre ni tamaño;
-                // ambos quedan en detalle y vista lista.
-                setPadding(context.dp(3), context.dp(3),
-                    context.dp(3), context.dp(3))
-                addView(frame)
-            }
-            holder = Holder(frame, image, badge, star, check)
+            holder = Holder(view, image, badge, star, check)
             view.tag = holder
         }
         // Métricas responsive también en vistas recicladas tras rotar.
@@ -211,18 +192,16 @@ class GalleryAdapter(
         holder.star.visibility = if (file.favorite) View.VISIBLE else View.GONE
         val selected = file.id in selectedIds
         holder.check.visibility = if (selected) View.VISIBLE else View.GONE
-        // Borde primario grueso en seleccionadas; el fondo se reaplica
-        // también al reciclar para no arrastrar el estado anterior.
+        // Seleccionada: check + borde primario recto en primer
+        // plano sobre la imagen, sin tarjeta. Se reaplica también
+        // al reciclar para no arrastrar el estado anterior.
         val theme = context.theme()
-        view.background = if (selected) {
+        view.foreground = if (selected) {
             context.rounded(
-                theme.primaryContainer, UiKit.Tokens.RADIUS_CARD,
-                theme.primaryText
-            )
+                android.graphics.Color.TRANSPARENT, 0, theme.primaryText
+            ).apply { setStroke(context.dp(3), theme.primaryText) }
         } else {
-            context.rounded(
-                theme.surface, UiKit.Tokens.RADIUS_CARD, theme.outline
-            )
+            null
         }
         holder.image.contentDescription =
             "${file.name}, ${file.typeLabel}" +

@@ -42,7 +42,7 @@ class ReliabilityHttpTests(unittest.TestCase):
                     d.request(method, path, {}, auth=False)[0], 401, path)
             status, out = d.request("GET", "/api/reliability")
             self.assertEqual(status, 200, out)
-            self.assertEqual(out["server_version"], "1.35.2")
+            self.assertEqual(out["server_version"], "1.36.2")
             ext = out["external_copy"]
             self.assertTrue(ext["first_copy_pending"])
             self.assertEqual(len(ext["steps"]), 5)

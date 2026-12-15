@@ -10,6 +10,7 @@ import es.redmidrive.app.theme.AlbumCoverMode
 import es.redmidrive.app.theme.AlbumSortOrder
 import es.redmidrive.app.theme.AlbumTemplate
 import es.redmidrive.app.theme.ThemePalette
+import es.redmidrive.app.i18n.I18n
 
 /**
  * Vistas de Galería (v1.13.0) y su lógica pura: chips responsive,
@@ -77,8 +78,20 @@ object TimelineLogic {
         "diciembre"
     )
 
-    fun monthLabel(year: Int, monthZeroBased: Int): String =
-        "${MONTHS[monthZeroBased.coerceIn(0, 11)]} de $year"
+    private val MONTHS_EN = listOf(
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November",
+        "December"
+    )
+
+    fun monthLabel(year: Int, monthZeroBased: Int): String {
+        val month = monthZeroBased.coerceIn(0, 11)
+        return if (I18n.current == "en") {
+            "${MONTHS_EN[month]} $year"
+        } else {
+            "${MONTHS[month]} de $year"
+        }
+    }
 
     /**
      * Secciones contiguas por (año, mes) de [DriveFile.timelineAt] en
@@ -137,13 +150,18 @@ object TimelineLogic {
 
 /** Acciones disponibles sobre una selección según la vista. */
 enum class SelectionAction(val label: String) {
+    DOWNLOAD("Descargar"),
+    MOVE("Mover"),
+    TRASH("Borrar"),
+    MORE("Más opciones"),
+    SELECT_VISIBLE("Seleccionar visibles"),
     FAVORITE("Favorito"),
     UNFAVORITE("Quitar favorito"),
-    MOVE("Mover a carpeta"),
     ADD_TO_ALBUM("Añadir a álbum"),
     ADD_TAGS("Etiquetar"),
     REMOVE_FROM_ALBUM("Quitar del álbum"),
-    TRASH("Papelera")
+    SHARE("Compartir"),
+    DETAILS("Detalles")
 }
 
 object SelectionLogic {
@@ -154,22 +172,42 @@ object SelectionLogic {
             view != GalleryView.CLEANUP &&
             view != GalleryView.OFFLINE
 
-    fun availableActions(
+    /** Principales visibles en la barra, en orden exacto pedido. */
+    fun primaryActions(
+        view: GalleryView,
+        inAlbum: Boolean
+    ): List<SelectionAction> =
+        if (!selectionAllowed(view)) emptyList() else listOf(
+            SelectionAction.DOWNLOAD,
+            SelectionAction.MOVE,
+            SelectionAction.TRASH,
+            SelectionAction.MORE
+        )
+
+    /** Resto de acciones existentes, tras «Más opciones». */
+    fun moreActions(
         view: GalleryView,
         inAlbum: Boolean
     ): List<SelectionAction> {
         if (!selectionAllowed(view)) return emptyList()
         val actions = mutableListOf(
+            SelectionAction.SELECT_VISIBLE,
             SelectionAction.FAVORITE,
             SelectionAction.UNFAVORITE,
-            SelectionAction.MOVE,
             SelectionAction.ADD_TO_ALBUM,
             SelectionAction.ADD_TAGS
         )
         if (inAlbum) actions += SelectionAction.REMOVE_FROM_ALBUM
-        actions += SelectionAction.TRASH
+        actions += SelectionAction.SHARE
+        actions += SelectionAction.DETAILS
         return actions
     }
+
+    fun availableActions(
+        view: GalleryView,
+        inAlbum: Boolean
+    ): List<SelectionAction> =
+        primaryActions(view, inAlbum) + moreActions(view, inAlbum)
 
     /**
      * Tras una acción: éxito -> se sale de selección y se refresca;
@@ -177,10 +215,21 @@ object SelectionLogic {
      */
     fun keepSelectionAfter(success: Boolean): Boolean = !success
 
-    fun countText(count: Int): String = when (count) {
-        0 -> "Sin selección"
-        1 -> "1 seleccionado"
-        else -> "$count seleccionados"
+    fun countText(
+        count: Int,
+        locale: String = I18n.current
+    ): String = if (I18n.normalize(locale) == "en") {
+        when (count) {
+            0 -> "No selection"
+            1 -> "1 selected"
+            else -> "$count selected"
+        }
+    } else {
+        when (count) {
+            0 -> "Sin selección"
+            1 -> "1 seleccionado"
+            else -> "$count seleccionados"
+        }
     }
 
     /**
@@ -245,13 +294,24 @@ object SelectionLogic {
         fun counterFits(windowWidthDp: Int, fontScale: Float): Boolean =
             counterWidthDp(windowWidthDp, fontScale) >= COUNTER_MIN_DP
 
-        /** Etiquetas de la fila 2 en orden, todas de una línea. */
+        /** Etiquetas principales de la fila 2, en orden exacto. */
+        fun primaryLabels(
+            view: GalleryView,
+            inAlbum: Boolean
+        ): List<String> =
+            primaryActions(view, inAlbum).map { it.label }
+
+        fun moreLabels(
+            view: GalleryView,
+            inAlbum: Boolean
+        ): List<String> =
+            moreActions(view, inAlbum).map { it.label }
+
         fun actionLabels(
             view: GalleryView,
             inAlbum: Boolean
         ): List<String> =
-            listOf("Seleccionar visibles") +
-                availableActions(view, inAlbum).map { it.label }
+            primaryLabels(view, inAlbum) + moreLabels(view, inAlbum)
     }
 }
 
@@ -283,6 +343,12 @@ class SelectionState {
 
     fun selectVisible(visibleIds: List<String>) {
         ids += visibleIds
+    }
+
+    /** Sustituye la selección (rango de drag-select con baseline). */
+    fun replace(selectedIds: Collection<String>) {
+        ids.clear()
+        ids += selectedIds.filter { it.isNotBlank() }
     }
 
     fun clear() {

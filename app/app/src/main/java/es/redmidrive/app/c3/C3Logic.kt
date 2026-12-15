@@ -1,8 +1,10 @@
 package es.redmidrive.app.c3
 
+import es.redmidrive.app.i18n.I18n
+
 /**
  * Bloque C3 (v1.27.0): lógica pura — copia cifrada/programada,
- * multi-dispositivo y personas desactivadas. Sin Android: testeable
+ * multi-dispositivo. Sin Android: testeable
  * en JVM. La frase de backup nunca se persiste en el teléfono: solo
  * viaja en la petición que cifra/verifica y se olvida.
  */
@@ -37,13 +39,20 @@ object ScheduleLogic {
                    unbackedFiles: Long, readyAgeDays: Long?): String =
         buildString {
             append(
-                if (enabled) "Programado cada $intervalDays días. "
-                else "Sin programar. ")
-            append("Sin copia externa: $unbackedFiles archivos. ")
+                if (enabled) {
+                    I18n.t(
+                        "schedule.on", I18n.current,
+                        I18n.formatNumber(intervalDays))
+                } else {
+                    I18n.t("schedule.off")
+                })
+            append(I18n.t(
+                "schedule.unbacked", I18n.current,
+                I18n.formatNumber(unbackedFiles)))
             if (readyAgeDays != null) {
-                append("Paquete listo desde hace $readyAgeDays días: " +
-                    "descárgalo fuera de NestStore y confirma; en el " +
-                    "NestStore no es copia externa.")
+                append(I18n.t(
+                    "schedule.ready", I18n.current,
+                    I18n.formatNumber(readyAgeDays)))
             }
         }
 }
@@ -65,18 +74,45 @@ object DeviceProfileLogic {
         "$name · ${if (state == "revoked") "revocado" else "activo"} · " +
             "$uploadedFiles subidos" +
             (targetAlbumName?.let { " · destino: $it" } ?: "")
-}
 
-object PeopleLogic {
-    /** Personas (v1.45.0): opt-in solo local, desactivado por
-     *  defecto, manual y sin plantillas biométricas. La gestión
-     *  vive en Ajustes → Experiencia. */
-    const val ENABLED = false
-    const val EXPLANATION =
-        "Opt-in y solo local, desactivado por defecto: marcas " +
-            "personas a mano en este nodo, sin reconocimiento " +
-            "facial ni plantillas biométricas, y nada se sube, " +
-            "se replica ni entra en copias. Actívalo y gestiónalo " +
-            "en Ajustes → Experiencia → Personas; borrarlo todo " +
-            "es un toque."
+    /**
+     * Línea legible del perfil publicado, localizada: nunca el
+     * mapa crudo de filtros ni ids de álbum/dispositivo.
+     */
+    fun profileLine(
+        summary: Map<String, Any?>?,
+        targetAlbumName: String?
+    ): String {
+        val mode = I18n.t(
+            when (summary?.get("mode")?.toString()?.lowercase()) {
+                "all" -> "devices.mode.all"
+                "only_selected" -> "devices.mode.only_selected"
+                "except_selected" -> "devices.mode.except_selected"
+                else -> "devices.mode.other"
+            })
+        val folderCount =
+            (summary?.get("folder_count") as? Number)?.toLong() ?: 0L
+        val categories = (summary?.get("categories") as? List<*>)
+            ?.map { it.toString() }?.filter { it.isNotBlank() }
+            ?: emptyList()
+        val filters = I18n.t(
+            "devices.filters", I18n.current, mode,
+            I18n.formatNumber(folderCount),
+            if (categories.isEmpty()) {
+                I18n.t("devices.no_categories")
+            } else {
+                I18n.t(
+                    "devices.categories", I18n.current,
+                    categories.joinToString(", "))
+            }) + " · " + I18n.t(
+            if (summary?.get("auto_upload") == true) {
+                "devices.auto_on"
+            } else {
+                "devices.auto_off"
+            })
+        return I18n.t(
+            "devices.profile", I18n.current, filters,
+            targetAlbumName?.takeIf { it.isNotBlank() }
+                ?: I18n.t("devices.no_destination"))
+    }
 }

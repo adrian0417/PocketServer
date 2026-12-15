@@ -23,6 +23,8 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -82,6 +84,10 @@ import es.redmidrive.app.settings.NotesUi
 import es.redmidrive.app.settings.SensorsUi
 import es.redmidrive.app.settings.AssistantUi
 import es.redmidrive.app.settings.VoiceUi
+import es.redmidrive.app.settings.PlatformSummary
+import es.redmidrive.app.settings.SectionLoad
+import es.redmidrive.app.settings.ServiceControlLogic
+import es.redmidrive.app.settings.ServiceEntry
 import es.redmidrive.app.settings.SettingsScaffoldLogic
 import es.redmidrive.app.sharing.SharingUi
 import es.redmidrive.app.sync.ReliabilityLogic
@@ -322,6 +328,46 @@ class MainActivity : Activity() {
     private val settingsScaffolds =
         mutableMapOf<SettingsScaffoldLogic.Section, SettingsScaffold>()
     private var settingsSearchQuery = ""
+    /**
+     * Cargadores automáticos de tarjetas de Ajustes por sección
+     * (Plataforma/Diagnóstico/Fiabilidad/C2/C3): se disparan al
+     * abrir Ajustes y al desplegar/buscar su sección; cada tarjeta
+     * guarda su estado loading/error/éxito en su SectionLoad.
+     */
+    private val settingsAutoLoaders = mutableMapOf<
+        SettingsScaffoldLogic.Section, MutableList<() -> Unit>>()
+    private var pendingSearchFocus = false
+
+    private fun registerSettingsAutoLoad(
+        section: SettingsScaffoldLogic.Section, loader: () -> Unit
+    ) {
+        settingsAutoLoaders.getOrPut(section) { mutableListOf() }
+            .add(loader)
+    }
+
+    /** Carga sola cada tarjeta cuya sección está desplegada. */
+    private fun autoLoadExpandedSettingsSections() {
+        for ((section, loaders) in settingsAutoLoaders) {
+            if (settingsScaffolds[section]?.expanded == true) {
+                loaders.forEach { loader ->
+                    runCatching { loader() }
+                        .onFailure {
+                            CrashLog.record(
+                                this, "auto-carga ajustes", it)
+                        }
+                }
+            }
+        }
+    }
+
+    /** Única entrada a Copias: nav, Inicio, atajo y Ajustes. */
+    private fun openBackups() = showScreen(SCREEN_BACKUPS)
+
+    /** Atajo/acción Buscar: Inicio con el buscador enfocado. */
+    private fun openSearch() {
+        pendingSearchFocus = true
+        showScreen(SCREEN_HOME)
+    }
     private var settingsNoResultsView: TextView? = null
     private var freeSpaceSection: FreeSpaceSection? = null
     private lateinit var syncProgressTitle: TextView
@@ -335,6 +381,7 @@ class MainActivity : Activity() {
     /** Fracción oculta del chrome de Galería (0 visible, 1 fuera). */
     private var galleryChromeHiddenFraction = 0f
     private var progressStripHeightPx = 0
+    private val progressStripFixedHeightDp = 88
     private val uploadProgressListener: (UploadProgressSnapshot) -> Unit =
         { snapshot -> ui { renderUploadProgress(snapshot) } }
     private var rediscoveryBusy = false
@@ -348,10 +395,29 @@ class MainActivity : Activity() {
     private var reconcileCancelButton: Button? = null
     private val screens = mutableMapOf<String, View>()
     private val navButtons = mutableMapOf<String, LinearLayout>()
+    // Sync y Copias viven dentro del tab NestStore, no como tabs.
+    // La cápsula inferior encapsula servicios encendidos + NestStore.
+    private val baseNavKeys = listOf(
+        SCREEN_HOME, SCREEN_GALLERY, SCREEN_SETTINGS)
+    private var serviceEntries: List<ServiceEntry> = emptyList()
+    private val serviceBusy = mutableMapOf<String, String>()
+    private var serviceRefreshInFlight = false
+    private var previousRunningServices = emptySet<String>()
+    private var platformRefresh: (() -> Unit)? = null
+    private val servicePollHandler =
+        android.os.Handler(android.os.Looper.getMainLooper())
+    private val servicePoll = object : Runnable {
+        override fun run() {
+            refreshServiceState()
+            servicePollHandler.postDelayed(this, 30_000L)
+        }
+    }
     private lateinit var outerLayout: LinearLayout
     private lateinit var contentColumn: FrameLayout
     private lateinit var contentFrame: FrameLayout
     private lateinit var navBar: LinearLayout
+    private lateinit var serviceNavCapsule: LinearLayout
+    private lateinit var navScroll: HorizontalScrollView
     private val scrollRoots = mutableListOf<LinearLayout>()
     private var discoverRow: LinearLayout? = null
     private var navRailMode: Boolean? = null
@@ -444,6 +510,9 @@ class MainActivity : Activity() {
             .onFailure { CrashLog.record(this, "refreshStatus inicial", it) }
         // Recreación controlada por cambio de tema (o del sistema): se
         // vuelve a la misma pestaña, con scroll y galería restaurados.
+        if (intent?.getStringExtra("shortcut") == "search") {
+            pendingSearchFocus = true
+        }
         val shortcutScreen = when (intent?.getStringExtra("shortcut")) {
             "home", "search" -> SCREEN_HOME
             "sync" -> SCREEN_SYNC
@@ -534,6 +603,15 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // Atajos con la app ya abierta: antes se ignoraban.
+        when (intent?.getStringExtra("shortcut")) {
+            "search" -> { openSearch(); return }
+            "home" -> { showScreen(SCREEN_HOME); return }
+            "sync" -> { showScreen(SCREEN_SYNC); return }
+            "backups" -> { openBackups(); return }
+            "settings" -> { showScreen(SCREEN_SETTINGS); return }
+            "gallery" -> { showScreen(SCREEN_GALLERY); return }
+        }
         val link = intent?.dataString?.let {
             (SetupLogic.parsePairingText(it)
                 as? SetupLogic.ParseResult.Ok)?.link
@@ -701,7 +779,9 @@ class MainActivity : Activity() {
                 onChromeHiddenFractionChanged = { fraction ->
                     galleryChromeHiddenFraction = fraction
                     applyProgressStripVisibility()
-                }
+                },
+                onSyncClick = { showScreen(SCREEN_SYNC) },
+                onBackupsClick = { openBackups() }
             )
             galleryScreen = screen
             pendingGallerySnapshot?.let { snapshot ->
@@ -729,7 +809,9 @@ class MainActivity : Activity() {
     private fun ensureBackups() {
         if (backupScreen != null) return
         try {
-            val screen = BackupScreen(this, repository, settings)
+            val screen = BackupScreen(
+                this, repository, settings,
+                onBackToNestStore = { showScreen(SCREEN_GALLERY) })
             backupScreen = screen
             backupContainer.removeAllViews()
             backupContainer.addView(screen.root)
@@ -946,7 +1028,7 @@ class MainActivity : Activity() {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 putExtra(
                     Intent.EXTRA_SUBJECT,
-                    "Tema NestStore · Aurora Material · ${palette.label}"
+                    "Tema PocketServer · Aurora Material · ${palette.label}"
                 )
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
@@ -962,9 +1044,12 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::statusView.isInitialized) refreshStatus()
+        servicePollHandler.removeCallbacks(servicePoll)
+        servicePollHandler.post(servicePoll)
     }
 
     override fun onPause() {
+        servicePollHandler.removeCallbacks(servicePoll)
         // El reproductor interno se pausa (conserva posición) al salir.
         runCatching { galleryScreen?.onPause() }
         super.onPause()
@@ -1012,27 +1097,59 @@ class MainActivity : Activity() {
 
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(theme().surface)
-            elevation = dp(UiKit.Tokens.ELEVATION_NAV).toFloat()
+            gravity = Gravity.CENTER_VERTICAL
         }
         navBar = nav
+        navScroll = HorizontalScrollView(this).apply {
+            setBackgroundColor(theme().surface)
+            elevation = dp(UiKit.Tokens.ELEVATION_NAV).toFloat()
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            // HorizontalScrollView es un FrameLayout: su hijo debe
+            // llevar FrameLayout.LayoutParams. Asignar después unos
+            // ViewGroup.LayoutParams genéricos crasheaba al medir en
+            // el realme (v1.53.0). WRAP_CONTENT + fillViewport deja
+            // crecer la barra y hacer scroll con tabs de servicios.
+            addView(nav, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        // Orden: Home fuera, cápsula [servicios encendidos,
+        // NestStore] y Settings fuera. Sync/Copias van dentro
+        // de NestStore, sin tabs inferiores propios.
+        serviceNavCapsule = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            contentDescription = I18n.t("home.services")
+            setPadding(
+                dp(6), dp(Responsive.NAV_CAPSULE_PADDING_DP),
+                dp(6), dp(Responsive.NAV_CAPSULE_PADDING_DP))
+            background = rounded(
+                theme().surfaceVariant,
+                UiKit.Tokens.RADIUS_NAV_PILL, theme().outline)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            }
+        }
         for ((key, text, icon) in listOf(
             Triple(SCREEN_HOME, I18n.t("nav.home"),
                 R.drawable.ic_gallery),
-            Triple(SCREEN_GALLERY, I18n.t("nav.gallery"),
-                R.drawable.ic_gallery),
-            Triple(SCREEN_SYNC, I18n.t("nav.sync"),
-                R.drawable.ic_sync),
-            Triple(SCREEN_BACKUPS, I18n.t("nav.backups"),
-                R.drawable.ic_backup),
+            Triple(SCREEN_GALLERY, "NestStore",
+                R.drawable.ic_service_neststore),
             Triple(SCREEN_SETTINGS, I18n.t("nav.settings"),
                 R.drawable.ic_settings)
         )) {
-            val item = navItem(text, icon) {
+            val item = navItem(
+                text, icon,
+                tintIcon = key != SCREEN_GALLERY) {
                 if (key == SCREEN_GALLERY &&
                     currentScreen == SCREEN_GALLERY
                 ) {
-                    // Ya en Galería: el icono retrocede un paso
+                    // Ya en NestStore: el icono retrocede un paso
                     // (detalle -> cuadrícula -> carpeta padre ->
                     // Inicio), igual que el atrás del sistema.
                     ensureGallery()
@@ -1045,9 +1162,18 @@ class MainActivity : Activity() {
                 }
             }
             navButtons[key] = item
-            nav.addView(item)
+            when (key) {
+                SCREEN_HOME -> {
+                    nav.addView(item)
+                    nav.addView(serviceNavCapsule)
+                }
+                // NestStore vive dentro de la cápsula, tras los
+                // servicios encendidos que se inserten delante.
+                SCREEN_GALLERY -> serviceNavCapsule.addView(item)
+                else -> nav.addView(item)
+            }
         }
-        outer.addView(nav)
+        outer.addView(navScroll)
         setContentView(outer)
         outer.setOnApplyWindowInsetsListener { _, insets ->
             val padding = if (Build.VERSION.SDK_INT >= 30) {
@@ -1114,26 +1240,38 @@ class MainActivity : Activity() {
      * etiqueta y píldora en el realme (capturas v1.7.2).
      */
     private fun applyNavInsets() {
-        if (!::navBar.isInitialized || !::contentFrame.isInitialized) return
+        if (!::navBar.isInitialized || !::navScroll.isInitialized ||
+            !::contentFrame.isInitialized) return
         val window = responsiveWindow()
         if (navRailMode == true) {
-            navBar.setPadding(dp(8), dp(12), dp(8), dp(12) + insetBottomPx)
+            navScroll.setPadding(
+                dp(8), dp(12), dp(8), dp(12) + insetBottomPx)
             contentColumn.setPadding(0, 0, 0, insetBottomPx)
         } else {
             val insetBottomDp = insetBottomPx.toFloat() /
                 resources.displayMetrics.density
-            navBar.setPadding(
-                dp(8), dp(6), dp(8),
+            navScroll.setPadding(
+                dp(8), dp(Responsive.NAV_BAR_TOP_PADDING_DP), dp(8),
                 dp(Responsive.navBarBottomPaddingDp(
                     kotlin.math.ceil(insetBottomDp).toInt()
                 ))
             )
             contentColumn.setPadding(0, 0, 0, 0)
-            // Alto útil completo + inset exacto en px, una sola vez.
-            navBar.layoutParams = LinearLayout.LayoutParams(
+            // Alto útil completo + inset con el mismo redondeo al
+            // alza que el padding inferior: si el alto usara el
+            // inset exacto en px y el padding el ceil en dp, el
+            // área útil quedaría hasta 1 dp corta y la cápsula
+            // volvería a recortar icono/etiqueta.
+            navScroll.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(Responsive.navBarHeightDp(window)) + insetBottomPx
+                dp(Responsive.navBarTotalHeightDp(
+                    window,
+                    kotlin.math.ceil(insetBottomDp).toInt()
+                ))
             )
+            navBar.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT)
         }
     }
 
@@ -1146,43 +1284,81 @@ class MainActivity : Activity() {
      */
     private fun applyResponsive() {
         if (!::outerLayout.isInitialized || !::contentFrame.isInitialized ||
-            !::navBar.isInitialized
+            !::navBar.isInitialized || !::navScroll.isInitialized
         ) return
         val window = responsiveWindow()
         val rail = Responsive.useNavRail(window)
         if (navRailMode != rail) {
             navRailMode = rail
             outerLayout.removeView(contentColumn)
-            outerLayout.removeView(navBar)
+            outerLayout.removeView(navScroll)
             outerLayout.orientation =
                 if (rail) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             if (rail) {
-                outerLayout.addView(navBar)
+                outerLayout.addView(navScroll)
                 outerLayout.addView(contentColumn)
             } else {
                 outerLayout.addView(contentColumn)
-                outerLayout.addView(navBar)
+                outerLayout.addView(navScroll)
             }
         }
         navBar.orientation =
             if (rail) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        if (rail) {
-            navBar.layoutParams = LinearLayout.LayoutParams(
-                dp(96), ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-        // En barra inferior, applyNavInsets() fija padding y alto total
-        // (útil + inset) de forma atómica al final de este método.
-        navButtons.values.forEach { item ->
-            item.layoutParams = if (rail) {
+        if (::serviceNavCapsule.isInitialized) {
+            serviceNavCapsule.orientation =
+                if (rail) LinearLayout.VERTICAL
+                else LinearLayout.HORIZONTAL
+            serviceNavCapsule.background = rounded(
+                theme().surfaceVariant,
+                UiKit.Tokens.RADIUS_NAV_PILL, theme().outline)
+            serviceNavCapsule.layoutParams = if (rail) {
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(4) }
+                ).apply {
+                    topMargin = dp(4)
+                    bottomMargin = dp(4)
+                }
             } else {
                 LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
-                )
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ).apply {
+                    marginStart = dp(4)
+                    marginEnd = dp(4)
+                    topMargin = dp(Responsive.NAV_CAPSULE_MARGIN_DP)
+                    bottomMargin = dp(Responsive.NAV_CAPSULE_MARGIN_DP)
+                }
+            }
+        }
+        if (rail) {
+            navScroll.layoutParams = LinearLayout.LayoutParams(
+                dp(96), ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            navBar.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        // En barra inferior, applyNavInsets() fija padding y alto total
+        // (útil + inset) de forma atómica al final de este método.
+        val hasServiceTabs = navButtons.keys.any { it !in baseNavKeys }
+        navButtons.forEach { (key, item) ->
+            item.layoutParams = when {
+                rail -> LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(4) }
+                // Sin servicios: Home/Settings reparten el sobrante
+                // y NestStore conserva ancho fijo dentro de la
+                // cápsula; su etiqueta nunca se recorta.
+                !hasServiceTabs && key != SCREEN_GALLERY ->
+                    LinearLayout.LayoutParams(
+                        0,
+                        dp(Responsive.navItemContentHeightDp(window)),
+                        1f)
+                else -> LinearLayout.LayoutParams(
+                    dp(84),
+                    dp(Responsive.navItemContentHeightDp(window)))
             }
             refreshNavLabel(item)
         }
@@ -1222,18 +1398,340 @@ class MainActivity : Activity() {
             .onFailure { CrashLog.record(this, "applyResponsive", it) }
     }
 
+
+    private fun serviceScreenKey(serviceId: String): String =
+        when (serviceId) {
+            "notas" -> SCREEN_NOTES
+            "voz" -> SCREEN_VOICE
+            "asistente" -> SCREEN_ASSISTANT
+            "sensores" -> SCREEN_SENSORS
+            else -> ServiceControlLogic.screenKey(serviceId)
+        }
+
+    private fun serviceIdForScreen(key: String): String? = when (key) {
+        SCREEN_NOTES -> "notas"
+        SCREEN_VOICE -> "voz"
+        SCREEN_ASSISTANT -> "asistente"
+        SCREEN_SENSORS -> "sensores"
+        else -> key.removePrefix("service:")
+            .takeIf { key.startsWith("service:") }
+    }
+
+    /** Estado real del servidor -> tabs; sin tabs fantasma. */
+    private fun updateServiceEntries(services: List<ServiceEntry>) {
+        val running = ServiceControlLogic.runningTabs(services)
+        val runningIds = running.map { it.id }.toSet()
+        val closedCurrent = serviceIdForScreen(currentScreen)
+            ?.takeIf {
+                it in previousRunningServices && it !in runningIds &&
+                    it !in serviceBusy
+            }
+        serviceEntries = services
+        previousRunningServices = runningIds
+        rebuildServiceTabs(running)
+        if (closedCurrent != null) showScreen(SCREEN_HOME)
+        else styleNavSelection()
+    }
+
+    private fun rebuildServiceTabs(running: List<ServiceEntry>) {
+        if (!::navBar.isInitialized) return
+        val dynamicKeys = navButtons.keys.filter {
+            it !in baseNavKeys
+        }
+        dynamicKeys.forEach { key ->
+            navButtons.remove(key)?.let { item ->
+                (item.parent as? ViewGroup)?.removeView(item)
+            }
+        }
+        running.forEach { entry ->
+            val key = serviceScreenKey(entry.id)
+            val item = navItem(
+                entry.displayName,
+                ServiceControlLogic.iconRes(entry.id),
+                tintIcon = !ServiceControlLogic.hasColorIcon(entry.id)) {
+                openService(entry.id, currentScreen)
+            }
+            navButtons[key] = item
+            // Servicios delante de NestStore, dentro de la misma
+            // cápsula: [Notes, Voice, ..., NestStore].
+            val nestIndex = navButtons[SCREEN_GALLERY]
+                ?.let { serviceNavCapsule.indexOfChild(it) }
+                ?: serviceNavCapsule.childCount
+            serviceNavCapsule.addView(item, nestIndex)
+        }
+        // La cápsula siempre se ve: contiene NestStore aunque no
+        // haya ningún servicio encendido.
+        serviceNavCapsule.visibility = View.VISIBLE
+        applyResponsive()
+    }
+
+    private fun styleNavSelection() {
+        if (!::navBar.isInitialized) return
+        val navKey = when {
+            currentScreen == SCREEN_SYNC ||
+                currentScreen == SCREEN_BACKUPS -> SCREEN_GALLERY
+            currentScreen in navButtons -> currentScreen
+            currentScreen == SCREEN_SENSORS -> SCREEN_SETTINGS
+            currentScreen in setOf(
+                SCREEN_NOTES, SCREEN_VOICE, SCREEN_ASSISTANT) ->
+                SCREEN_HOME
+            else -> currentScreen
+        }
+        navButtons.forEach { (name, item) ->
+            styleNavItem(item, name == navKey)
+        }
+        navButtons[navKey]?.let { item ->
+            // ensureVisible: el tab activo queda entero en pantalla
+            // (icono + etiqueta + padding de cápsula), nunca cortado
+            // como Notes en la captura v1.55.0.
+            item.post {
+                if (::navScroll.isInitialized &&
+                    navRailMode != true && item.width > 0) {
+                    var left = item.left
+                    var parent = item.parent as? View
+                    while (parent != null && parent != navBar) {
+                        left += parent.left
+                        parent = parent.parent as? View
+                    }
+                    val right = left + item.width
+                    val pad = dp(12)
+                    val viewLeft = navScroll.scrollX + pad
+                    val viewRight = navScroll.scrollX +
+                        navScroll.width - pad
+                    val target = when {
+                        left < viewLeft -> left - pad
+                        right > viewRight ->
+                            right - navScroll.width + pad
+                        else -> navScroll.scrollX
+                    }.coerceAtLeast(0)
+                    if (target != navScroll.scrollX) {
+                        navScroll.smoothScrollTo(target, 0)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Consulta única en vuelo; se repite en primer plano. */
+    private fun refreshServiceState() {
+        if (!::repository.isInitialized ||
+            !settings.hasNormalCredential() ||
+            serviceRefreshInFlight) return
+        serviceRefreshInFlight = true
+        thread {
+            val result = runCatching {
+                repository.platformServices().services
+            }
+            ui {
+                serviceRefreshInFlight = false
+                result.onSuccess { updateServiceEntries(it) }
+            }
+        }
+    }
+
+    private fun setServiceBusy(serviceId: String, action: String?) {
+        if (action == null) serviceBusy.remove(serviceId)
+        else serviceBusy[serviceId] = action
+        ExperienceUi.setBusy(serviceId, action)
+        platformRefresh?.invoke()
+    }
+
+    /**
+     * Único botón principal: Arrancar encadena instalar/activar;
+     * Cerrar apaga y retira su tab. Sin botones duplicados.
+     */
+    private fun toggleService(serviceId: String) {
+        if (serviceId in serviceBusy) return
+        val known = serviceEntries.firstOrNull { it.id == serviceId }
+        val busyAction = when {
+            known?.isRunning == true -> "stop"
+            known != null && !known.installed -> "install"
+            else -> "start"
+        }
+        setServiceBusy(serviceId, busyAction)
+        thread {
+            val result = runCatching {
+                var entry = known ?: repository.platformServices()
+                    .services.firstOrNull { it.id == serviceId }
+                    ?: error(I18n.t("error.not_found"))
+                entry = when {
+                    entry.isRunning ->
+                        repository.serviceAction(serviceId, "stop")
+                    !entry.installed -> {
+                        repository.serviceAction(serviceId, "install")
+                        repository.serviceAction(serviceId, "enable")
+                        repository.serviceAction(serviceId, "start")
+                    }
+                    !entry.enabled -> {
+                        repository.serviceAction(serviceId, "enable")
+                        repository.serviceAction(serviceId, "start")
+                    }
+                    else -> repository.serviceAction(serviceId, "start")
+                }
+                entry
+            }
+            ui {
+                setServiceBusy(serviceId, null)
+                result.onSuccess { entry ->
+                    toast("${entry.displayName}: ${entry.stateLabel}")
+                    if (!entry.isRunning &&
+                        serviceIdForScreen(currentScreen) == serviceId) {
+                        showScreen(SCREEN_HOME)
+                    }
+                }.onFailure {
+                    toast(UiLogic.friendlyError(it.message))
+                }
+                refreshServiceState()
+                platformRefresh?.invoke()
+                ExperienceUi.refresh()
+            }
+        }
+    }
+
+    private fun serviceManagementAction(
+        entry: ServiceEntry, action: String
+    ) {
+        if (entry.id in serviceBusy) return
+        setServiceBusy(entry.id, action)
+        thread {
+            val result = runCatching {
+                repository.serviceAction(entry.id, action)
+            }
+            ui {
+                setServiceBusy(entry.id, null)
+                result.onSuccess {
+                    toast("${it.displayName}: ${it.stateLabel}")
+                    if (!it.isRunning &&
+                        serviceIdForScreen(currentScreen) == entry.id) {
+                        showScreen(SCREEN_HOME)
+                    }
+                }.onFailure {
+                    toast(UiLogic.friendlyError(it.message))
+                }
+                refreshServiceState()
+                platformRefresh?.invoke()
+                ExperienceUi.refresh()
+            }
+        }
+    }
+
+    /** Detalle completo y gestión secundaria tras el botón «i». */
+    private fun showServiceInfo(
+        entry: ServiceEntry, fromScreen: String
+    ) {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            addView(label(
+                entry.formatLine(), 14f, topMarginDp = 0).apply {
+                setTextIsSelectable(true)
+            })
+            val management =
+                ServiceControlLogic.managementActions(entry)
+            if (management.isNotEmpty()) {
+                addView(sectionTitle(I18n.t("service.management")))
+                management.forEach { (action, labelText) ->
+                    addView(secondaryButton(labelText) {
+                        serviceManagementAction(entry, action)
+                    })
+                }
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(I18n.t(
+                "service.info", I18n.current, entry.displayName))
+            .setView(ScrollView(this).apply { addView(content) })
+            .setPositiveButton(I18n.t("action.open")) { _, _ ->
+                openService(entry.id, fromScreen)
+            }
+            .setNegativeButton(I18n.t("action.cancel"), null)
+            .showTranslated()
+    }
+
+    /** Fila compacta: icono, nombre/estado, «i» y un toggle. */
+    private fun buildServiceRow(
+        entry: ServiceEntry, fromScreen: String
+    ): View {
+        val rowCard = card()
+        if (entry.id == "sensores") {
+            rowCard.tag =
+                es.redmidrive.app.settings.SensorsLogic.ANCHOR_ID
+            rowCard.contentDescription =
+                es.redmidrive.app.settings.SensorsLogic.ANCHOR_LABEL
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(ImageView(this).apply {
+            setImageResource(ServiceControlLogic.iconRes(entry.id))
+            contentDescription = entry.displayName
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = false
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+        })
+        row.addView(label(
+            entry.displayName + "\n" + entry.stateLabel,
+            15f, topMarginDp = 0).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(dp(12), 0, dp(8), 0)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        val info = secondaryButton("i") {
+            showServiceInfo(entry, fromScreen)
+        }
+        info.contentDescription = I18n.t(
+            "service.info", I18n.current, entry.displayName)
+        info.layoutParams = LinearLayout.LayoutParams(
+            dp(48), ViewGroup.LayoutParams.WRAP_CONTENT)
+        row.addView(info)
+        if (entry.id != "drive") {
+            val busy = serviceBusy[entry.id]
+            val toggle = secondaryButton(
+                ServiceControlLogic.primaryLabel(entry, busy)) {
+                toggleService(entry.id)
+            }
+            toggle.isEnabled =
+                ServiceControlLogic.primaryEnabled(entry, busy)
+            toggle.contentDescription =
+                ServiceControlLogic.primaryLabel(entry, busy) +
+                    " " + entry.displayName
+            toggle.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT)
+            row.addView(toggle)
+        }
+        rowCard.addView(row)
+        rowCard.isClickable = true
+        rowCard.isFocusable = true
+        if (entry.id != "sensores") {
+            rowCard.contentDescription = I18n.a11yLabel(
+                entry.displayName, entry.stateLabel)
+        }
+        rowCard.setOnClickListener {
+            openService(entry.id, fromScreen)
+        }
+        return rowCard
+    }
+
     /** Inicio por servicios perezoso: no compite con descubrimiento. */
     private fun ensureHome() {
         if (homeBuilt) return
         homeBuilt = true
         runCatching {
             homeContainer.addView(ExperienceUi.build(
-                this, repository) { target ->
+                this, repository,
+                onServiceToggle = { serviceId ->
+                    toggleService(serviceId)
+                }) { target ->
                 when {
                     target == "gallery" -> showScreen(SCREEN_GALLERY)
                     target == "sync" -> showScreen(SCREEN_SYNC)
-                    target == "backups" -> showScreen(SCREEN_BACKUPS)
-                    target == "search" -> showScreen(SCREEN_HOME)
+                    target == "backups" -> openBackups()
+                    target == "search" -> openSearch()
                     // Música/Documentos viven en Experiencia
                     // (bloque D); el resto de servicios, en
                     // Ajustes → Servicios.
@@ -1262,15 +1760,9 @@ class MainActivity : Activity() {
         screens.forEach { (name, view) ->
             view.visibility = if (name == key) View.VISIBLE else View.GONE
         }
-        // Sensores es pantalla propia sin pestaña: resalta Ajustes.
-        val navKey = when (key) {
-            SCREEN_SENSORS -> SCREEN_SETTINGS
-            SCREEN_NOTES, SCREEN_VOICE, SCREEN_ASSISTANT -> SCREEN_HOME
-            else -> key
-        }
-        navButtons.forEach { (name, item) ->
-            styleNavItem(item, name == navKey)
-        }
+        // Servicio encendido: su tab propio manda. Si aún no hay
+        // tab (arrancando), se resalta Inicio/Ajustes como antes.
+        styleNavSelection()
         if (key != SCREEN_GALLERY) {
             runCatching { galleryScreen?.onPause() }
         }
@@ -1279,9 +1771,16 @@ class MainActivity : Activity() {
             runCatching { galleryScreen?.onShown() }
                 .onFailure { CrashLog.record(this, "gallery onShown", it) }
         }
-        if (key == SCREEN_HOME) ensureHome()
+        if (key == SCREEN_HOME) {
+            ensureHome()
+            if (pendingSearchFocus) {
+                pendingSearchFocus = false
+                ExperienceUi.focusSearch(this)
+            }
+        }
         if (key == SCREEN_SYNC) refreshStatus()
         if (key == SCREEN_SETTINGS) {
+            autoLoadExpandedSettingsSections()
             refreshSettingsSummaries()
             refreshSecurityUi()
             clusterUi?.refresh()
@@ -1414,6 +1913,11 @@ class MainActivity : Activity() {
                 ]?.setExpanded(true)
             }
         }
+        // Las pantallas dedicadas arrancan su servicio al abrir:
+        // refrescar para que aparezca su tab sin reabrir la app.
+        window.decorView.postDelayed({
+            if (!isFinishing && !isDestroyed) refreshServiceState()
+        }, 1_200L)
     }
 
     /** Franja compacta global: visible solo con subida/espera/error. */
@@ -1424,9 +1928,11 @@ class MainActivity : Activity() {
             elevation = dp(UiKit.Tokens.ELEVATION_STRIP).toFloat()
             setPadding(dp(16), dp(8), dp(16), dp(8))
             visibility = View.GONE
+            // Alto fijo: el texto cambia cada fragmento y nunca
+            // debe cambiar la altura ni parpadear (captura v1.52.0).
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(88),
                 android.view.Gravity.BOTTOM
             )
             addOnLayoutChangeListener { _, _, top, _, bottom,
@@ -1443,15 +1949,29 @@ class MainActivity : Activity() {
             setOnClickListener { showScreen(SCREEN_SYNC) }
         }
         globalProgressStrip = strip
-        globalProgressTitle = label("Subiendo a NestStore", 14f, bold = true, topMarginDp = 0)
+        globalProgressTitle = label(
+            I18n.t("upload.uploading"), 14f,
+            bold = true, topMarginDp = 0)
+        globalProgressTitle.tag = UiKit.NO_I18N_TAG
         globalProgressTitle.maxLines = 1
+        globalProgressTitle.includeFontPadding = false
+        globalProgressTitle.gravity = Gravity.CENTER_VERTICAL
+        globalProgressTitle.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(22))
         globalProgressTitle.ellipsize = android.text.TextUtils.TruncateAt.END
         strip.addView(globalProgressTitle)
         globalProgressBar = progressBar()
         globalProgressBar.contentDescription = "Progreso de subida a NestStore"
         strip.addView(globalProgressBar)
         globalProgressDetail = caption("")
+        globalProgressDetail.tag = UiKit.NO_I18N_TAG
         globalProgressDetail.maxLines = 1
+        globalProgressDetail.includeFontPadding = false
+        globalProgressDetail.gravity = Gravity.CENTER_VERTICAL
+        globalProgressDetail.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(20)).apply {
+            topMargin = dp(4)
+        }
         globalProgressDetail.ellipsize = android.text.TextUtils.TruncateAt.END
         strip.addView(globalProgressDetail)
         return strip
@@ -1522,10 +2042,10 @@ class MainActivity : Activity() {
         // compuesto entero, el texto más caro de la app).
         val titleChanged = title != lastProgressTitle
         val detailChanged = detail != lastProgressDetail
-        val titleEn = if (titleChanged) UiKit.tr(title)
-            else syncProgressTitle.text.toString()
-        val detailEn = if (detailChanged) UiKit.tr(detail)
-            else syncProgressDetail.text.toString()
+        // title/detail ya vienen localizados como plantilla
+        // completa; retraducir el compuesto mezclaba idiomas.
+        val titleEn = title
+        val detailEn = detail
         if (titleChanged) {
             syncProgressTitle.text = titleEn
             lastProgressTitle = title
@@ -1540,7 +2060,7 @@ class MainActivity : Activity() {
         }
         if (titleChanged || detailChanged) {
             syncProgressBar.contentDescription =
-                UiKit.tr("Progreso de subida:") + " $titleEn. $detailEn"
+                I18n.t("upload.title") + ": $titleEn. $detailEn"
         }
         val doneRecently = snapshot.phase == UploadProgressPhase.DONE &&
             System.currentTimeMillis() - snapshot.updatedAtMs < 15_000L
@@ -1566,9 +2086,9 @@ class MainActivity : Activity() {
             if (titleChanged || detailChanged ||
                 globalProgressStrip.contentDescription == null) {
                 globalProgressStrip.contentDescription =
-                    UiKit.tr("Progreso de subida:") +
-                        " $titleEn. $detailEn. " +
-                        UiKit.tr("Pulsa para abrir Sincronización.")
+                    I18n.t("upload.title") +
+                        ": $titleEn. $detailEn. " +
+                        I18n.t("upload.retry_hint")
             }
             if (doneRecently || pausedRecently) {
                 globalProgressStrip.postDelayed({
@@ -1595,6 +2115,23 @@ class MainActivity : Activity() {
     }
 
     private fun buildSyncScreen(): ScrollView = scrollScreen {
+        // Mismo tab NestStore: galería y sincronización compactas.
+        addView(actionRow(listOf(
+            secondaryButton("NestStore",
+                R.drawable.ic_service_neststore) {
+                showScreen(SCREEN_GALLERY)
+            }.apply {
+                // Icono a color: sin tinte y tamaño fijo.
+                compoundDrawableTintList = null
+                compoundDrawables[0]?.setBounds(0, 0, dp(24), dp(24))
+            },
+            primaryButton("Sincronización", R.drawable.ic_sync) {
+                refreshStatus()
+            },
+            secondaryButton("Copias", R.drawable.ic_backup) {
+                openBackups()
+            }
+        )))
         addView(header(
             "Sincronización",
             "Subida automática a NestStore por la Wi-Fi de casa, sin Tailscale " +
@@ -1605,12 +2142,23 @@ class MainActivity : Activity() {
         statusCard.addView(label("Estado", 16f, bold = true, topMarginDp = 0))
         statusView = label("", 14f, topMarginDp = 6)
         statusCard.addView(statusView)
-        syncProgressTitle = label("Subida", 15f, bold = true, topMarginDp = 14)
+        syncProgressTitle = label(
+            I18n.t("upload.title"), 15f,
+            bold = true, topMarginDp = 14)
+        syncProgressTitle.tag = UiKit.NO_I18N_TAG
+        syncProgressTitle.maxLines = 1
+        syncProgressTitle.ellipsize =
+            android.text.TextUtils.TruncateAt.END
         statusCard.addView(syncProgressTitle)
         syncProgressBar = progressBar()
         syncProgressBar.contentDescription = "Progreso de subida a NestStore"
         statusCard.addView(syncProgressBar)
         syncProgressDetail = caption("Sin subida en curso.")
+        syncProgressDetail.tag = UiKit.NO_I18N_TAG
+        syncProgressDetail.maxLines = 3
+        syncProgressDetail.minHeight = dp(54)
+        syncProgressDetail.ellipsize =
+            android.text.TextUtils.TruncateAt.END
         statusCard.addView(syncProgressDetail)
         statusCard.addView(primaryButton("Sincronizar ahora", R.drawable.ic_sync) {
             syncNow()
@@ -1628,7 +2176,8 @@ class MainActivity : Activity() {
             14f, topMarginDp = 0
         ))
         reconcileStatusView = label(
-            settings.takenAtReconcileSummary.ifEmpty {
+            TakenAtReconcileLogic.displaySummary(
+                settings.takenAtReconcileSummary).ifEmpty {
                 "Todavía no se ha ejecutado la recuperación de fechas."
             },
             14f, topMarginDp = 8
@@ -1780,7 +2329,7 @@ class MainActivity : Activity() {
     private fun buildSettingsScreen(): ScrollView = scrollScreen {
         addView(header(
             "Ajustes",
-            "Conexión, subida, apariencia y seguridad de NestStore. " +
+            "Conexión, subida, apariencia y seguridad de PocketServer. " +
                 "Toca una sección para desplegarla."
         ))
         val searchField = input("Buscar en Ajustes…").apply {
@@ -1923,7 +2472,7 @@ class MainActivity : Activity() {
 
         // ---- Conexión y servidor ----
         val serverCard = card()
-        serverCard.addView(label("URL de NestStore (respaldo manual)", 15f, bold = true, topMarginDp = 0))
+        serverCard.addView(label("URL del servidor PocketServer (respaldo manual)", 15f, bold = true, topMarginDp = 0))
         urlField = input(ServerUrl.DEFAULT).apply {
             inputType = InputType.TYPE_TEXT_VARIATION_URI
         }
@@ -1934,7 +2483,7 @@ class MainActivity : Activity() {
                 "respaldo manual."
         ))
         serverCard.addView(label("Frase maestra", 15f, bold = true, topMarginDp = 16))
-        passphraseField = input("La misma frase que usas en la web de NestStore").apply {
+        passphraseField = input("La misma frase que usas en la web de PocketServer").apply {
             inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
@@ -1950,7 +2499,7 @@ class MainActivity : Activity() {
             saveConfig()
         })
         val row = actionRow(listOf(
-            rowButton("Buscar NestStore") { discoverServer() },
+            rowButton("Buscar PocketServer") { discoverServer() },
             rowButton("Probar conexión") { testConnection() }
         ))
         discoverRow = row
@@ -2223,168 +2772,109 @@ class MainActivity : Activity() {
             15f, bold = true, topMarginDp = 14
         ))
         val perfView = label(
-            "Pulsa para leer /api/diagnostics de NestStore.", 12f,
-            topMarginDp = 6
+            I18n.t("common.loading"), 12f, topMarginDp = 6
         ).apply { setTextIsSelectable(true) }
         diagCard.addView(perfView)
-        diagCard.addView(secondaryButton(
-            "Leer diagnóstico", R.drawable.ic_refresh
-        ) {
-            perfView.text = "Leyendo diagnóstico de NestStore…"
+        val diagLoad = SectionLoad()
+        fun refreshDiagnostics(force: Boolean = false) {
+            if (!diagLoad.begin(force)) return
+            perfView.text = I18n.t("common.loading")
             thread {
-                val lines = runCatching {
+                val result = runCatching {
                     repository.diagnostics().formatLines()
-                }.getOrElse {
-                    listOf("No se pudo leer el diagnóstico: " +
-                        (it.message ?: "error de red"))
                 }
                 ui {
-                    perfView.text = (lines + listOfNotNull(
-                        imageLoader?.statsLine(),
-                        settings.lastSyncSummary
-                            .takeIf { it.isNotBlank() }
-                            ?.let { "Última sincronización: $it" }
-                    )).joinToString("\n")
+                    diagLoad.finish(result.isSuccess)
+                    perfView.text = result.fold(
+                        onSuccess = { lines ->
+                            (lines + listOfNotNull(
+                                imageLoader?.statsLine(),
+                                settings.lastSyncSummary
+                                    .takeIf { it.isNotBlank() }
+                                    ?.let {
+                                        "Última sincronización: $it"
+                                    }
+                            )).joinToString("\n")
+                        },
+                        onFailure = {
+                            I18n.t(
+                                "section.load_error", I18n.current,
+                                UiLogic.friendlyError(it.message))
+                        })
                 }
             }
-        })
+        }
+        registerSettingsAutoLoad(
+            SettingsScaffoldLogic.Section.ADVANCED) {
+            refreshDiagnostics()
+        }
+        diagCard.addView(secondaryButton(
+            "Actualizar", R.drawable.ic_refresh
+        ) { refreshDiagnostics(force = true) })
         sectionContent(SettingsScaffoldLogic.Section.ADVANCED)
             .addView(diagCard)
 
-        // Plataforma portable + servicios ligeros (v1.24.0): perfil
-        // según hardware del servidor y catálogo con arranque/parada
-        // del servicio de ejemplo. Solo lectura/acciones acotadas.
+        // Plataforma + servicios compactos (v1.53.0): detalle de
+        // cada servicio tras «i», un solo toggle Arrancar/Cerrar y
+        // tab inferior propio mientras esté encendido.
         // ---- Servicios ----
         sectionContent(SettingsScaffoldLogic.Section.SERVICES)
             .addView(sectionTitle("Plataforma y servicios"))
         val platformCard = card()
         platformCard.addView(label(
-            "Perfil del servidor y servicios ligeros sin root " +
-                "(directorio/puerto propios, bajo demanda, parada " +
-                "por inactividad, solo LAN tras el proxy autenticado).",
-            14f, topMarginDp = 0
-        ))
+            I18n.t("platform.intro"), 14f, topMarginDp = 0))
         val platformView = label(
-            "Pulsa para leer /api/v1/platform y /api/v1/services.",
-            12f, topMarginDp = 6
-        ).apply { setTextIsSelectable(true) }
-        platformCard.addView(platformView)
-        val catalogActions = android.widget.LinearLayout(platformCard.context).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
+            I18n.t("common.loading"), 12f, topMarginDp = 6
+        ).apply {
+            tag = UiKit.NO_I18N_TAG
+            setTextIsSelectable(true)
         }
-        fun refreshPlatform() {
-            platformView.text = "Leyendo plataforma y servicios…"
+        platformCard.addView(platformView)
+        val serviceRows = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val platformLoad = SectionLoad()
+        fun refreshPlatform(force: Boolean = false) {
+            if (!platformLoad.begin(force)) return
+            if (serviceEntries.isEmpty()) {
+                platformView.text = I18n.t("common.loading")
+            }
             thread {
                 val summary = runCatching {
                     repository.platformServices()
                 }
                 ui {
+                    platformLoad.finish(summary.isSuccess)
                     summary.onSuccess { value ->
-                        platformView.text =
-                            value.formatLines().joinToString("\n")
-                        catalogActions.removeAllViews()
+                        platformView.text = value
+                            .formatPlatformLines()
+                            .joinToString("\n")
+                        updateServiceEntries(value.services)
+                        serviceRows.removeAllViews()
                         value.services.forEach { entry ->
-                            entry.catalogActions().forEach {
-                                    (action, labelText) ->
-                                catalogActions.addView(
-                                    secondaryButton(labelText) {
-                                        // Sensores: tarjeta legible,
-                                        // nunca JSON crudo (v1.47.6).
-                                        if (action == "open" &&
-                                            entry.id in setOf(
-                                                "sensores", "notas",
-                                                "voz", "asistente",
-                                                "drive")) {
-                                            // Abrir navega a la
-                                            // pantalla del servicio,
-                                            // no un toast resumen.
-                                            openService(
-                                                entry.id,
-                                                SCREEN_SETTINGS)
-                                        } else thread {
-                                            val message = runCatching {
-                                                if (action == "open") {
-                                                    // Resumen legible,
-                                                    // nunca el JSON.
-                                                    val data = repository
-                                                        .serviceInvokeMap(
-                                                            entry.id,
-                                                            entry
-                                                                .openPath())
-                                                    val count = listOf(
-                                                        "notes", "tracks",
-                                                        "docs", "items")
-                                                        .firstNotNullOfOrNull {
-                                                            (data[it] as?
-                                                                List<*>)?.size
-                                                        }
-                                                    entry.name +
-                                                        ": servicio abierto" +
-                                                        " y respondiendo" +
-                                                        (count?.let {
-                                                            " · $it elemento(s)"
-                                                        } ?: "") + "."
-                                                } else {
-                                                    val result = repository
-                                                        .serviceAction(
-                                                            entry.id,
-                                                            action)
-                                                    "${result.name}: " +
-                                                        result.stateLabel
-                                                }
-                                            }.getOrElse {
-                                                "No se pudo: " +
-                                                    (it.message ?: "error")
-                                            }
-                                            ui {
-                                                toast(message.take(300))
-                                                if (action == "open") {
-                                                    platformView.text =
-                                                        message
-                                                } else {
-                                                    refreshPlatform()
-                                                }
-                                            }
-                                        }
-                                    })
-                            }
+                            serviceRows.addView(buildServiceRow(
+                                entry, SCREEN_SETTINGS))
                         }
                     }.onFailure {
-                        platformView.text = "No se pudo leer la " +
-                            "plataforma: " +
-                            (it.message ?: "error de red") +
-                            " (¿servidor anterior a 1.18.0?)"
+                        platformView.text = I18n.t(
+                            "section.load_error", I18n.current,
+                            UiLogic.friendlyError(it.message))
                     }
                 }
             }
         }
+        platformRefresh = { refreshPlatform(force = true) }
+        registerSettingsAutoLoad(
+            SettingsScaffoldLogic.Section.SERVICES) {
+            refreshPlatform()
+        }
         platformCard.addView(secondaryButton(
-            "Leer plataforma y catálogo de servicios",
-            R.drawable.ic_refresh
-        ) { refreshPlatform() })
-        platformCard.addView(catalogActions)
+            "Actualizar", R.drawable.ic_refresh
+        ) { refreshPlatform(force = true) })
         sectionContent(SettingsScaffoldLogic.Section.SERVICES)
             .addView(platformCard)
-        // Sensores (v1.47.7): botón que abre su pantalla dedicada.
-        // La tarjeta de v1.47.6 quedaba al final de esta sección,
-        // tras la plataforma: cargaba fuera de pantalla.
         sectionContent(SettingsScaffoldLogic.Section.SERVICES)
-            .addView(sectionTitle("Sensores"))
-        val sensorsEntryCard = card().apply {
-            tag = es.redmidrive.app.settings.SensorsLogic.ANCHOR_ID
-            contentDescription =
-                es.redmidrive.app.settings.SensorsLogic.ANCHOR_LABEL
-        }
-        sensorsEntryCard.addView(caption(
-            "Estado del móvil servidor: batería, temperatura, " +
-                "almacenamiento, RAM, tiempo encendido y carga.",
-            topMarginDp = 0
-        ))
-        sensorsEntryCard.addView(secondaryButton(
-            "Ver sensores", R.drawable.ic_refresh
-        ) { openSensors(SCREEN_SETTINGS) })
-        sectionContent(SettingsScaffoldLogic.Section.SERVICES)
-            .addView(sensorsEntryCard)
+            .addView(serviceRows)
 
         // Análisis derivado local (v1.25.0, C1): opt-in por tipo,
         // apagado por defecto. OCR/etiquetas ML Kit on-device en
@@ -2556,7 +3046,10 @@ class MainActivity : Activity() {
             guestsParent =
                 sectionContent(SettingsScaffoldLogic.Section.SECURITY),
             miscParent =
-                sectionContent(SettingsScaffoldLogic.Section.GALLERY))
+                sectionContent(SettingsScaffoldLogic.Section.GALLERY),
+            registerAutoLoad = { section, loader ->
+                registerSettingsAutoLoad(section, loader)
+            })
 
         // Bloque C3 (v1.27.0): copia cifrada/programada, restore
         // dry-run, multi-dispositivo y personas desactivadas.
@@ -2568,8 +3061,10 @@ class MainActivity : Activity() {
                 sectionContent(SettingsScaffoldLogic.Section.STORAGE),
             devicesParent =
                 sectionContent(SettingsScaffoldLogic.Section.SECURITY),
-            peopleParent =
-                sectionContent(SettingsScaffoldLogic.Section.SECURITY))
+            registerAutoLoad = { section, loader ->
+                registerSettingsAutoLoad(section, loader)
+            },
+            onOpenBackups = { openBackups() })
 
         // Zona de riesgo al final de Ajustes, lejos del uso diario:
         // borrado masivo lógico + papelera, con confirmaciones y sin
@@ -2652,7 +3147,7 @@ class MainActivity : Activity() {
         section: SettingsScaffoldLogic.Section
     ): String = when (section) {
         SettingsScaffoldLogic.Section.CONNECTION ->
-            "NestStore por Wi-Fi · URL de respaldo y frase de emparejamiento"
+            "PocketServer por Wi-Fi · URL de respaldo y frase de emparejamiento"
         SettingsScaffoldLogic.Section.SYNC ->
             if (settings.autoSync) {
                 "Subida automática activada" +
@@ -2712,6 +3207,7 @@ class MainActivity : Activity() {
             // reescribe el estado guardado al tocar cabeceras.
             val scaffold = settingsScaffolds[section] ?: return
             scaffold.setExpanded(!scaffold.expanded)
+            autoLoadExpandedSettingsSections()
             return
         }
         val updated = SettingsScaffoldLogic.toggle(
@@ -2719,6 +3215,7 @@ class MainActivity : Activity() {
         )
         settings.settingsSectionsExpanded = updated
         settingsScaffolds[section]?.setExpanded(section in updated)
+        autoLoadExpandedSettingsSections()
     }
 
     /** Filtra scaffolds por búsqueda sin tocar lo persistido. */
@@ -2740,6 +3237,7 @@ class MainActivity : Activity() {
         }
         settingsNoResultsView?.visibility =
             if (anyVisible) View.GONE else View.VISIBLE
+        autoLoadExpandedSettingsSections()
     }
 
     private fun syncBulkSettingsButtons() {
@@ -2824,7 +3322,7 @@ class MainActivity : Activity() {
             updateStatusView.text =
                 "Versión instalada: ${updateManager.currentVersionName} " +
                     "(${updateManager.currentVersionCode}). Las nuevas versiones se " +
-                    "publican en el servidor NestStore y se instalan desde aquí."
+                    "publican en el servidor PocketServer y se instalan desde aquí."
         }
     }
 
@@ -3914,14 +4412,16 @@ class MainActivity : Activity() {
                     settings.takenAtReconcileDoneVersion =
                         updateManager.currentVersionCode.toInt()
                     settings.takenAtReconcileSummary = text
-                    reconcileStatusView?.text = text
+                    reconcileStatusView?.text =
+                        TakenAtReconcileLogic.displaySummary(text)
                     if (summary.counts.updated > 0) {
                         galleryScreen?.invalidateAndRefresh()
                     }
                     if (!automatic) toast(text)
                 } else if (!automatic) {
-                    reconcileStatusView?.text = text
-                    toast(text)
+                    reconcileStatusView?.text =
+                        TakenAtReconcileLogic.displaySummary(text)
+                    toast(TakenAtReconcileLogic.displaySummary(text))
                 }
                 // Automática fallida/cancelada: silencio y reintento en
                 // el próximo arranque; no se marca como hecha.
@@ -4393,6 +4893,11 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (currentScreen == SCREEN_SYNC ||
+            currentScreen == SCREEN_BACKUPS) {
+            showScreen(SCREEN_GALLERY)
+            return
+        }
         if (currentScreen == SCREEN_SENSORS) {
             showScreen(sensorsReturnScreen)
             return
@@ -4601,7 +5106,7 @@ class MainActivity : Activity() {
             AlertDialog.Builder(this)
                 .setTitle("Permiso de instalación")
                 .setMessage(
-                    "Android necesita que permitas a NestStore instalar " +
+                    "Android necesita que permitas a PocketServer instalar " +
                         "actualizaciones. Activa «Permitir desde esta fuente» " +
                         "y vuelve a pulsar «Buscar actualización»."
                 )
@@ -4641,7 +5146,7 @@ class MainActivity : Activity() {
         passphraseField.hint = when {
             state.hasVerifiedToken -> "No necesaria: dispositivo emparejado"
             state.hasMaster -> "Frase maestra guardada hasta emparejar (vacío = no cambiar)"
-            else -> "La misma frase que usas en la web de NestStore"
+            else -> "La misma frase que usas en la web de PocketServer"
         }
         pairButton.visibility =
             if (state.hasVerifiedToken) View.GONE else View.VISIBLE

@@ -95,13 +95,15 @@ class SelectionAlbumPerfTest {
     fun `acciones seleccion una linea en orden con album y papelera`() {
         val labels = SelectionLogic.BarLayout.actionLabels(
             GalleryView.ALBUMS, inAlbum = true)
-        assertEquals("Seleccionar visibles", labels.first())
+        assertEquals(
+            listOf("Descargar", "Mover", "Borrar", "Más opciones"),
+            labels.take(4))
+        assertTrue(labels.contains("Seleccionar visibles"))
         assertTrue(labels.contains("Favorito"))
-        assertTrue(labels.contains("Mover a carpeta"))
         assertTrue(labels.contains("Añadir a álbum"))
         assertTrue(labels.contains("Etiquetar"))
         assertTrue(labels.contains("Quitar del álbum"))
-        assertEquals("Papelera", labels.last())
+        assertEquals("Detalles", labels.last())
         // Temas: la barra usa tokens (claro/oscuro y paletas) sin
         // colores literales; el modelo de layout no depende del tema.
         for (palette in ThemePalette.entries) {

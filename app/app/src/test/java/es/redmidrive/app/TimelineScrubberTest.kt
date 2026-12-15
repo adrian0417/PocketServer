@@ -368,6 +368,36 @@ class TimelineScrubberTest {
                 reduceMotion = true).phase)
     }
 
+    // ---- Carril propio sin invadir fotos (v1.62.0) ----
+
+    @Test
+    fun `asa entera dentro del carril reservado`() {
+        // El carril que reserva la lista y el del scrubber coinciden.
+        assertEquals(
+            Responsive.SCRUBBER_LANE_DP,
+            TimelineScrubberLogic.LANE_WIDTH_DP)
+        // En reposo y crecida al máximo, el borde izquierdo del asa
+        // queda dentro del carril con separación de las miniaturas.
+        for (scale in listOf(1f, 1.11f, TimelineScrubberLogic.HANDLE_MAX_SCALE)) {
+            val leftFromEnd = TimelineScrubberLogic.handleLeftFromEndDp(scale)
+            assertTrue(
+                "escala $scale: borde a $leftFromEnd dp del extremo",
+                leftFromEnd < TimelineScrubberLogic.LANE_WIDTH_DP)
+            assertTrue(
+                TimelineScrubberLogic.LANE_WIDTH_DP - leftFromEnd >= 2f)
+        }
+        // La escala de la burbuja nunca supera la prevista.
+        val visible = TimelineScrubberLogic.BubbleAnim.State(
+            TimelineScrubberLogic.BubbleAnim.Phase.VISIBLE, 1f)
+        assertEquals(
+            TimelineScrubberLogic.HANDLE_MAX_SCALE,
+            visible.handleScale, 0.001f)
+        // El centro de pista/asa también vive en el carril.
+        assertTrue(
+            TimelineScrubberLogic.HANDLE_CENTER_FROM_END_DP <
+                TimelineScrubberLogic.LANE_WIDTH_DP)
+    }
+
     // ---- Altura útil del scrubber (v1.41.0) ----
 
     @Test
@@ -378,7 +408,9 @@ class TimelineScrubberTest {
             chromeHeightDp = 280f, chromeHiddenFraction = 1f,
             stickyHeightDp = 36f)
         assertTrue(hidden.usableFraction(800f) > 0.85f)
-        assertEquals(64, hidden.touchWidthDp)
+        // Solo el carril reservado captura el toque (v1.62.0).
+        assertEquals(
+            TimelineScrubberLogic.LANE_WIDTH_DP, hidden.touchWidthDp)
         // Con chrome visible el recorrido empieza debajo de él,
         // sin taparlo, y sigue siendo amplio.
         val shown = TimelineScrubberLogic.trackLayout(

@@ -114,8 +114,8 @@ class GalleryGestureSelectionTest {
     }
 
     @Test
-    fun `animacion settle interrumpida por scroll contrario`() {
-        // Settle ocultando a mitad de camino...
+    fun `animacion explicita interrumpida por scroll contrario`() {
+        // Animación de selección ocultando a mitad de camino...
         var chrome = GalleryChromeLogic.State(
             GalleryChromeLogic.Phase.HIDING, 150f, true, 1)
         chrome = GalleryChromeLogic.animatingTo(
@@ -127,11 +127,11 @@ class GalleryGestureSelectionTest {
         assertEquals(120f, chrome.offsetDp, 0.01f)
         assertEquals(
             GalleryChromeLogic.Phase.SHOWING, chrome.phase)
-        // Al parar, settle completa según fracción/dirección.
+        // Al parar no hay snap: queda parcial donde estaba.
         chrome = GalleryChromeLogic.settle(chrome, height)
         assertEquals(
-            GalleryChromeLogic.Phase.VISIBLE, chrome.phase)
-        assertEquals(0f, chrome.offsetDp, 0.01f)
+            GalleryChromeLogic.Phase.SHOWING, chrome.phase)
+        assertEquals(120f, chrome.offsetDp, 0.01f)
     }
 
     @Test
@@ -196,6 +196,11 @@ class GalleryGestureSelectionTest {
         chrome = GalleryChromeLogic.onScroll(
             chrome, 180f, height, atTop = false)
         chrome = GalleryChromeLogic.settle(chrome, height)
+        assertEquals(180f, chrome.offsetDp, 0.01f)
+        assertEquals(
+            GalleryChromeLogic.Phase.HIDING, chrome.phase)
+        chrome = GalleryChromeLogic.onScroll(
+            chrome, 180f, height, atTop = false)
         assertEquals(
             GalleryChromeLogic.Phase.HIDDEN, chrome.phase)
         // 2) Pulsación larga con filtros ocultos: entra selección,
@@ -221,6 +226,9 @@ class GalleryGestureSelectionTest {
         assertEquals(
             GalleryChromeLogic.Phase.SHOWING, chrome.phase)
         chrome = GalleryChromeLogic.settle(chrome, height)
+        assertEquals(140f, chrome.offsetDp, 0.01f)
+        chrome = GalleryChromeLogic.onScroll(
+            chrome, -160f, height, atTop = false)
         assertEquals(
             GalleryChromeLogic.Phase.VISIBLE, chrome.phase)
         // 5) Arriba del todo siempre visible.

@@ -17,7 +17,7 @@ from ..errors import ValidationError
 from ..i18n import format_bytes, plural, t
 
 QUICK_ACTIONS = (
-    {"id": "search", "target": "search", "icon": "search"},
+    # Sin Search: la búsqueda global ya está encima.
     {"id": "upload", "target": "sync", "icon": "upload"},
     {"id": "gallery", "target": "gallery", "icon": "gallery"},
     {"id": "notes", "target": "service:notas", "icon": "notes"},
@@ -173,7 +173,7 @@ class ExperienceService:
             return []
         if not isinstance(data, list):
             return []
-        return [n for n in data if isinstance(n, dict)][-500:]
+        return [n for n in data if isinstance(n, dict)]
 
     # -- búsqueda global --------------------------------------------
     def global_search(self, query: dict, locale: str = "es") -> dict:
@@ -229,7 +229,10 @@ class ExperienceService:
             if needle and needle not in fold(text):
                 continue
             notes.append({"id": note.get("id"), "text": text[:500],
+                          "text_truncated": len(text) > 500,
                           "created_at": note.get("created_at"),
+                          "updated_at": note.get("updated_at")
+                          or note.get("created_at"),
                           "open_path": "/svc/notas/notes"})
             if len(notes) >= limit:
                 break

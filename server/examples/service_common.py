@@ -2,11 +2,10 @@
 
 Stdlib puro. Cada servicio escucha solo en 127.0.0.1:SERVICE_PORT,
 exige Bearer SERVICE_TOKEN salvo /health y solo ve su
-SERVICE_DATA_DIR. El supervisor deja ahí un `index.json` de solo
-lectura (snapshot acotado del catálogo del Drive) únicamente si el
-permiso correspondiente está concedido; sin permiso el snapshot va
-vacío y marcado. El servicio nunca recibe la frase maestra, tokens
-de dispositivo ni acceso a la base de datos del Drive.
+SERVICE_DATA_DIR. El servicio nunca recibe la frase maestra, tokens
+de dispositivo ni acceso a la base de datos del Drive: Música,
+Documentos y Copias son funciones de NestStore, no servicios con
+snapshot índice.
 """
 from __future__ import annotations
 
@@ -21,23 +20,6 @@ DATA = Path(os.environ.get("SERVICE_DATA_DIR", ".")).resolve()
 PORT = int(os.environ.get("SERVICE_PORT", "18081"))
 TOKEN = os.environ.get("SERVICE_TOKEN", "")
 SERVICE_ID = os.environ.get("SERVICE_ID", "servicio")
-
-
-def load_index() -> dict:
-    try:
-        data = json.loads((DATA / "index.json").read_text(
-            encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def search(items: list, query: str, limit: int = 100) -> list:
-    needle = query.strip().lower()
-    if needle:
-        items = [i for i in items
-                 if needle in str(i.get("name", "")).lower()]
-    return items[:max(1, min(500, limit))]
 
 
 class ServiceHandler(BaseHTTPRequestHandler):

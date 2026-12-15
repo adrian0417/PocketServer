@@ -190,9 +190,11 @@ class ImageLoader(
     }
 
     /** Resumen local para diagnóstico (contadores desde que se creó). */
-    fun statsLine(): String =
-        "Miniaturas: memoria ${memoryHits.get()}, disco ${diskHits.get()}, " +
-            "red ${networkLoads.get()}, compartidas ${coalescedLoads.get()}"
+    fun statsLine(): String = es.redmidrive.app.i18n.I18n.t(
+        "diag.thumbs", es.redmidrive.app.i18n.I18n.current,
+        es.redmidrive.app.i18n.I18n.formatNumber(memoryHits.get()),
+        es.redmidrive.app.i18n.I18n.formatNumber(diskHits.get()),
+        es.redmidrive.app.i18n.I18n.formatNumber(networkLoads.get()))
 
     fun shutdown() {
         synchronized(futures) {

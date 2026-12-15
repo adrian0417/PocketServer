@@ -24,8 +24,9 @@ Linux) y **app** (móvil nuevo). Misma Wi-Fi, sin abrir el router.
    (también web `/setup` una vez arrancado, con QR).
 5. Instalación idempotente (repetirla no borra ni duplica):
    `./install.sh --data-dir ~/neststore-data`
-   Crea datos/config, `platform.json` sin secretos, manifiesto de
-   ejemplo, `server_id` y frase maestra solo si no existían.
+   Crea datos/config, `platform.json` sin secretos, `server_id` y
+   frase maestra solo si no existían. No crea ningún servicio de
+   ejemplo: Notas es el servicio real del catálogo.
    La frase **no se imprime**: está en `~/neststore-data/token.txt`
    (0600) para leerla tú en ese móvil. Si existe un directorio
    legacy `~/redmi-drive-data`, se reutiliza tal cual.

@@ -218,7 +218,7 @@ class TimelineIndexTests(unittest.TestCase):
                 token=device["token"])
             self.assertEqual(status, 200)
             status, health = d.request("GET", "/health", auth=False)
-            self.assertEqual(health["version"], "1.35.2")
+            self.assertEqual(health["version"], "1.36.2")
 
             status, headers, body, payload = full_request(
                 d, "GET", "/api/timeline/index", token=MASTER)

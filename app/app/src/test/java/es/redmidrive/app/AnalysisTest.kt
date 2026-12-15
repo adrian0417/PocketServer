@@ -179,10 +179,11 @@ class AnalysisTest {
             )
         ))
         val lines = diag.formatLines().joinToString("\n")
-        assertTrue(lines.contains("p95 90 ms"))
-        assertTrue(lines.contains("Espacio servidor"))
-        assertTrue(lines.contains("Batería servidor: no disponible"))
-        assertTrue(lines.contains("FTS5"))
+        assertTrue(lines, lines.contains("90 ms"))
+        assertTrue(lines, lines.contains("Espacio del servidor"))
+        assertTrue(lines, lines.contains("Batería del servidor: no se puede leer"))
+        assertFalse(lines.contains("FTS5"))
+        assertFalse(lines.contains("/api/"))
         assertFalse(lines.contains("token"))
     }
 }

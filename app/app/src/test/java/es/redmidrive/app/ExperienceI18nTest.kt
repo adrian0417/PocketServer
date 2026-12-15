@@ -111,10 +111,13 @@ class ExperienceI18nTest {
                     "update_available" to true)),
             "quick_actions" to listOf(
                 mapOf("id" to "search", "target" to "search",
-                    "label" to "Search"))))
+                    "label" to "Search"),
+                mapOf("id" to "sync", "target" to "sync",
+                    "label" to "Sync"))))
         assertEquals(2, services.size)
         assertTrue(services[1].updateAvailable)
-        assertEquals("search", actions[0].target)
+        assertEquals(1, actions.size)
+        assertEquals("sync", actions[0].target)
         assertTrue(ExperienceLogic.serviceLine(services[1])
             .contains("Notes"))
 
@@ -137,9 +140,9 @@ class ExperienceI18nTest {
 
         // Reserva local sin servidor: acciones completas ES/EN.
         assertEquals("Upload now",
-            ExperienceLogic.localQuickActions("en")[1].label)
+            ExperienceLogic.localQuickActions("en")[0].label)
         assertEquals("Subir ahora",
-            ExperienceLogic.localQuickActions("es")[1].label)
+            ExperienceLogic.localQuickActions("es")[0].label)
     }
 
     /** v1.47: capa ES->EN de UI hardcodeada (ajustes/galería). */

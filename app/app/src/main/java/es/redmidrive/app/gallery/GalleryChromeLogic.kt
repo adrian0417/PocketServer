@@ -14,17 +14,13 @@ import kotlin.math.floor
  * lista no se desplaza bajo el dedo ni realimenta el gesto: esa era
  * la causa raíz del bug que sobrevivió a v1.29/v1.30.
  *
- * Estado único con histéresis: Visible / Ocultando / Oculto /
- * Mostrando. Al parar el scroll, [settle] completa hacia el extremo
- * según la fracción recorrida y la última dirección, para no quedar
- * a medias ni parpadear con gestos cortos contrarios.
+ * Estado único: Visible / Ocultando / Oculto / Mostrando. Como en
+ * el feed de YouTube, el offset sigue el delta 1:1 y un estado
+ * parcial es estable al soltar o al terminar la inercia: no hay
+ * snap/settle que complete hacia un extremo.
  */
 object GalleryChromeLogic {
     const val ANIMATION_MS = 220L
-    /** Fracción desde la que al parar se completa la ocultación. */
-    const val SETTLE_HIDE_FRACTION = 0.35f
-    /** Fracción bajo la que al parar se completa la recuperación. */
-    const val SETTLE_SHOW_FRACTION = 0.65f
 
     enum class Phase { VISIBLE, HIDING, HIDDEN, SHOWING }
 
@@ -89,36 +85,99 @@ object GalleryChromeLogic {
             targetHidden = when (phase) {
                 Phase.HIDDEN -> true
                 Phase.VISIBLE -> false
-                else -> state.targetHidden
+                else -> offset >= heightDp / 2f
             },
             lastDirection = direction
         )
     }
 
     /**
-     * Al parar el scroll (idle o fin de animación interrumpida):
-     * decide el extremo con histéresis. Si ya está en un extremo, se
-     * queda. En la banda intermedia manda la última dirección.
+     * Al parar el scroll no se completa hacia ningún extremo: el
+     * chrome queda exactamente donde lo dejó el dedo o la inercia,
+     * aunque sea a medias. Solo se normaliza la fase según el
+     * offset y la última dirección (comportamiento tipo YouTube).
      */
     fun settle(state: State, heightDp: Float): State {
         if (heightDp <= 0f) return state
-        val fraction = state.hiddenFraction(heightDp)
-        val hide = when {
-            fraction <= 0f -> false
-            fraction >= 1f -> true
-            fraction >= SETTLE_SHOW_FRACTION -> true
-            fraction <= SETTLE_HIDE_FRACTION -> false
-            else -> state.lastDirection > 0 ||
-                (state.lastDirection == 0 && state.targetHidden)
+        val offset = state.offsetDp.coerceIn(0f, heightDp)
+        val phase = when {
+            offset <= 0f -> Phase.VISIBLE
+            offset >= heightDp -> Phase.HIDDEN
+            state.lastDirection < 0 -> Phase.SHOWING
+            else -> Phase.HIDING
         }
-        return if (hide) {
-            State(Phase.HIDDEN, heightDp, true, state.lastDirection)
-        } else {
-            State(Phase.VISIBLE, 0f, false, state.lastDirection)
-        }
+        return State(
+            phase = phase,
+            offsetDp = offset,
+            targetHidden = offset >= heightDp / 2f,
+            lastDirection = state.lastDirection
+        )
     }
 
-    /** Estado intermedio de la animación de settle (interrumpible). */
+    /**
+     * Modo selección (v1.57.0): el chrome queda totalmente oculto,
+     * igual que al bajar por las fotos, durante toda la selección.
+     */
+    fun selectionHidden(heightDp: Float): State =
+        State(Phase.HIDDEN, heightDp.coerceAtLeast(0f), true, 1)
+
+    /**
+     * Tocar/arrastrar el scrubber cronológico (v1.64.0): el chrome
+     * se retira del todo, igual que en selección, dejando galería,
+     * carril y burbuja mes/año. La pantalla anima hasta este estado
+     * (progresivo, sin snap ni hueco); con una razón para forzar
+     * visible (exploración táctil/detalle) no se oculta.
+     */
+    fun scrubberHidden(
+        heightDp: Float,
+        forceVisible: Boolean = false
+    ): State? = if (forceVisible) {
+        null
+    } else {
+        State(Phase.HIDDEN, heightDp.coerceAtLeast(0f), true, 1)
+    }
+
+    /**
+     * Soltar el scrubber no resucita el chrome de golpe: queda
+     * donde esté (oculto o parcial si la animación seguía) y el
+     * scroll posterior lo mueve proporcionalmente, tipo YouTube.
+     * Solo arriba del todo o forzado vuelve visible, y la pantalla
+     * lo anima en vez de aplicarlo instantáneo.
+     */
+    fun afterScrubberRelease(
+        state: State,
+        heightDp: Float,
+        atTop: Boolean,
+        forceVisible: Boolean = false
+    ): State = if (atTop || forceVisible) {
+        State()
+    } else {
+        settle(state, heightDp)
+    }
+
+    /**
+     * Al salir de selección se restaura la fracción previa (aunque
+     * el chrome haya cambiado de alto al recomponer), sin saltos.
+     */
+    fun restoredAfterSelection(
+        previous: State,
+        previousHeightDp: Float,
+        heightDp: Float
+    ): State {
+        if (heightDp <= 0f) return previous
+        val fraction = previous.hiddenFraction(previousHeightDp)
+        val offset = fraction * heightDp
+        val phase = when {
+            offset <= 0f -> Phase.VISIBLE
+            offset >= heightDp -> Phase.HIDDEN
+            previous.targetHidden -> Phase.HIDING
+            else -> Phase.SHOWING
+        }
+        return State(phase, offset, previous.targetHidden,
+            previous.lastDirection)
+    }
+
+    /** Estado intermedio de una animación explícita (selección). */
     fun animatingTo(
         state: State,
         offsetDp: Float,
@@ -152,6 +211,26 @@ object GalleryChromeLogic {
         if (rows == 0) return previousTopDp - topDp
         if (rowHeightDp <= 0) return 0
         return rows * rowHeightDp + (previousTopDp - topDp)
+    }
+
+    /**
+     * Delta exacto en dp sin truncar cada evento a entero: los
+     * deltas pequeños del dedo/inercia se acumulan 1:1 y el chrome
+     * no avanza a saltos ni pierde recorrido.
+     */
+    fun scrollDeltaDpExact(
+        previousFirst: Int,
+        previousTopPx: Int,
+        first: Int,
+        topPx: Int,
+        rowHeightPx: Int,
+        density: Float
+    ): Float {
+        if (density <= 0f) return 0f
+        val rows = first - previousFirst
+        if (rows != 0 && rowHeightPx <= 0) return 0f
+        val deltaPx = rows * rowHeightPx + (previousTopPx - topPx)
+        return deltaPx / density
     }
 
     /** Duración según preferencia de movimiento reducido del sistema. */
@@ -306,12 +385,17 @@ enum class GalleryDensity(
     }
 }
 
-/** Columnas por ancho útil y densidad; nunca menos de 2. */
+/**
+ * Columnas por ancho útil y densidad; nunca menos de 2. Con el
+ * scrubber visible el carril derecho se descuenta del ancho útil
+ * para que ninguna columna quede bajo el asa (v1.62.0).
+ */
 fun Responsive.galleryColumns(
     window: Responsive.Window,
-    density: GalleryDensity
+    density: GalleryDensity,
+    scrubberLane: Boolean = false
 ): Int {
-    val available = window.widthDp - 2 * screenPaddingDp(window)
+    val available = galleryAvailableWidthDp(window, scrubberLane)
     val spacing = gallerySpacingDp(window)
     val minCell = if (window.largeFont) {
         density.minCellLargeFontDp

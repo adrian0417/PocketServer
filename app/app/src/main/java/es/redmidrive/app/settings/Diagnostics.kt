@@ -1,5 +1,7 @@
 package es.redmidrive.app.settings
 
+import es.redmidrive.app.i18n.I18n
+
 /**
  * Diagnóstico local resumido (v1.21.0): parseo puro de
  * GET /api/diagnostics (métricas en memoria del servidor, sin
@@ -15,24 +17,44 @@ data class DiagnosticsSummary(
     val requests: Long,
     val errors: Long,
     val responseBytes: Long,
-    val slowestRoutes: List<String>,
-    val overBudgetRoutes: List<String>,
+    /** Duraciones medias más lentas (ms), sin rutas de la API. */
+    val slowestMs: List<Long>,
+    val overBudgetCount: Int,
     /** Pipeline de subida del servidor 1.17.0; vacío en servidores viejos. */
     val pipelineLines: List<String> = emptyList(),
     /** Panel de salud 1.19.0 (espacio/BD/batería/análisis). */
     val healthLines: List<String> = emptyList()
 ) {
+    /**
+     * Texto para Ajustes, localizado vía [I18n]: sin rutas de la
+     * API, sin bytes crudos y sin jerga (schema/WAL/FTS5/keep-alive).
+     */
     fun formatLines(): List<String> = buildList {
-        add("Servidor $serverVersion · schema v$schemaVersion")
-        add("Catálogo: $liveFiles vivos, $trashedFiles en papelera, " +
-            "$folders carpetas, $albums álbumes")
-        add("Peticiones desde el arranque: $requests " +
-            "(errores $errors, respuestas ${responseBytes / 1024} KiB)")
-        if (slowestRoutes.isNotEmpty()) {
-            add("Rutas más lentas (media): " + slowestRoutes.joinToString(" · "))
+        add(I18n.t("diag.server", I18n.current, serverVersion))
+        add(I18n.t(
+            "diag.catalog", I18n.current,
+            I18n.formatNumber(liveFiles),
+            I18n.formatNumber(trashedFiles),
+            I18n.formatNumber(folders),
+            I18n.formatNumber(albums)))
+        add(I18n.t(
+            "diag.requests", I18n.current,
+            I18n.formatNumber(requests),
+            I18n.formatNumber(errors),
+            I18n.formatBytes(responseBytes)))
+        if (slowestMs.isNotEmpty()) {
+            add(I18n.t(
+                "diag.slowest", I18n.current,
+                slowestMs.joinToString(", ") {
+                    "${I18n.formatNumber(it)} ms"
+                }))
         }
-        if (overBudgetRoutes.isNotEmpty()) {
-            add("Sobre presupuesto: " + overBudgetRoutes.joinToString(", "))
+        if (overBudgetCount == 1) {
+            add(I18n.t("diag.over_one"))
+        } else if (overBudgetCount > 1) {
+            add(I18n.t(
+                "diag.over_other", I18n.current,
+                I18n.formatNumber(overBudgetCount.toLong())))
         }
         addAll(pipelineLines)
         addAll(healthLines)
@@ -47,114 +69,98 @@ data class DiagnosticsSummary(
             val routes = (metrics["routes"] as? List<*>)
                 ?.filterIsInstance<Map<*, *>>() ?: emptyList()
             val slowest = routes
-                .sortedByDescending {
-                    maxOf(dbl(it["p95_ms"]), dbl(it["avg_ms"]))
-                }
-                .take(3)
                 .map {
-                    val p95 = dbl(it["p95_ms"])
-                    if (p95 > 0) {
-                        "${it["route"]} p95 ${"%.0f".format(p95)} ms"
-                    } else {
-                        "${it["route"]} ${"%.0f".format(dbl(it["avg_ms"]))} ms"
-                    }
+                    maxOf(dbl(it["p95_ms"]), dbl(it["avg_ms"]))
+                        .toLong()
                 }
-            val over = routes
-                .filter { it["over_budget"] == true }
-                .map { it["route"].toString() }
+                .filter { it > 0 }
+                .sortedDescending()
+                .take(3)
+            val over = routes.count { it["over_budget"] == true }
             val pipeline = map["pipeline"] as? Map<*, *>
             val derivatives = pipeline?.get("derivatives") as? Map<*, *>
             val pipelineLines = buildList {
-                if (pipeline != null) {
-                    val keepAlive = pipeline["http_keep_alive"] == true
+                if (derivatives != null) {
                     add(
-                        "Pipeline: HTTP keep-alive " +
-                            if (keepAlive) "activo" else "inactivo"
-                    )
-                    if (derivatives != null) {
-                        add(
-                            "Derivados en cola: " +
-                                "${num(derivatives["pending"])} · " +
-                                "procesados ${num(derivatives["processed"])}" +
-                                " · media ${"%.0f".format(dbl(derivatives["avg_ms"]))} ms" +
-                                if (num(derivatives["dropped"]) > 0) {
-                                    " · descartados por saturación " +
-                                        num(derivatives["dropped"])
-                                } else {
-                                    ""
-                                }
-                        )
-                    }
-                    add(
-                        "Hash incremental: " +
-                            "${num(pipeline["incremental_hash_uploads"])} " +
-                            "subida(s) en curso · fragmento máx " +
-                            "${num(pipeline["max_chunk_bytes"]) / 1048576} MiB"
-                    )
+                        I18n.t(
+                            "diag.derivatives", I18n.current,
+                            I18n.formatNumber(
+                                num(derivatives["pending"])),
+                            I18n.formatNumber(
+                                num(derivatives["processed"])),
+                            I18n.formatNumber(
+                                dbl(derivatives["avg_ms"]).toLong())) +
+                            if (num(derivatives["dropped"]) > 0) {
+                                I18n.t(
+                                    "diag.derivatives_dropped",
+                                    I18n.current,
+                                    I18n.formatNumber(
+                                        num(derivatives["dropped"])))
+                            } else {
+                                ""
+                            })
+                }
+                if (pipeline != null &&
+                    num(pipeline["incremental_hash_uploads"]) > 0) {
+                    add(I18n.t(
+                        "diag.uploads", I18n.current,
+                        I18n.formatNumber(
+                            num(pipeline["incremental_hash_uploads"]))))
                 }
             }
             val health = map["health"] as? Map<*, *>
             val throughput = metrics["throughput"] as? Map<*, *>
             val analysis = map["analysis"] as? Map<*, *>
-            fun mib(bytes: Long): String =
-                if (bytes >= 1073741824) {
-                    "%.1f GiB".format(bytes / 1073741824.0)
-                } else {
-                    "${bytes / 1048576} MiB"
-                }
             val healthLines = buildList {
                 if (throughput != null) {
-                    add(
-                        "Throughput desde el arranque: " +
-                            "${"%.1f".format(dbl(throughput["requests_per_minute"]))} req/min · " +
-                            "errores ${"%.1f".format(dbl(metrics["error_rate"]) * 100)} %"
-                    )
+                    add(I18n.t(
+                        "diag.throughput", I18n.current,
+                        I18n.formatDecimal(
+                            dbl(throughput["requests_per_minute"])),
+                        I18n.formatDecimal(
+                            dbl(metrics["error_rate"]) * 100)))
                 }
                 if (health != null) {
                     val free = num(health["disk_free_bytes"])
                     val totalDisk = num(health["disk_total_bytes"])
                     if (totalDisk > 0) {
-                        add(
-                            "Espacio servidor: ${mib(free)} libres de " +
-                                "${mib(totalDisk)} · cuota Drive " +
-                                mib(num(health["quota_bytes"]))
-                        )
+                        add(I18n.t(
+                            "diag.space", I18n.current,
+                            I18n.formatBytes(free),
+                            I18n.formatBytes(totalDisk),
+                            I18n.formatBytes(
+                                num(health["quota_bytes"]))))
                     }
-                    add(
-                        "Catálogo SQLite: ${mib(num(health["db_bytes"]))}" +
-                            " · WAL ${num(health["wal_bytes"]) / 1024} KiB"
-                    )
+                    if (num(health["db_bytes"]) > 0) {
+                        add(I18n.t(
+                            "diag.catalog_size", I18n.current,
+                            I18n.formatBytes(
+                                num(health["db_bytes"]))))
+                    }
                     val battery = health["battery"] as? Map<*, *>
-                    if (battery != null) {
-                        add(
-                            "Batería servidor: ${num(battery["percent"])} %" +
-                                if (battery["charging"] == true) {
-                                    " (cargando)"
-                                } else {
-                                    ""
-                                }
-                        )
+                    val percent = battery?.get("percent") as? Number
+                    if (percent != null) {
+                        add(I18n.t(
+                            if (battery["charging"] == true) {
+                                "diag.battery_charging"
+                            } else {
+                                "diag.battery"
+                            },
+                            I18n.current,
+                            I18n.formatNumber(percent.toLong())))
                     } else {
-                        add(
-                            "Batería servidor: no disponible sin " +
-                                "Termux:API (no se inventa)"
-                        )
+                        add(I18n.t("diag.battery_unknown"))
                     }
                 }
                 if (analysis != null) {
                     val kinds = analysis["kinds"] as? Map<*, *>
                     fun done(kind: String): Long =
                         num((kinds?.get(kind) as? Map<*, *>)?.get("done"))
-                    add(
-                        "Análisis local: pHash ${done("phash")} · " +
-                            "OCR ${done("ocr")} · etiquetas " +
-                            "${done("labels")} · índice " +
-                            if (analysis["fts5"] == true) {
-                                "FTS5"
-                            } else {
-                                "LIKE de reserva"
-                            }
-                    )
+                    add(I18n.t(
+                        "diag.analysis", I18n.current,
+                        I18n.formatNumber(done("phash")),
+                        I18n.formatNumber(done("ocr")),
+                        I18n.formatNumber(done("labels"))))
                 }
             }
             return DiagnosticsSummary(
@@ -167,8 +173,8 @@ data class DiagnosticsSummary(
                 requests = num(metrics["requests"]),
                 errors = num(metrics["errors"]),
                 responseBytes = num(metrics["response_bytes"]),
-                slowestRoutes = slowest,
-                overBudgetRoutes = over,
+                slowestMs = slowest,
+                overBudgetCount = over,
                 pipelineLines = pipelineLines,
                 healthLines = healthLines
             )

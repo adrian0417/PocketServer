@@ -91,7 +91,7 @@ class RuntimeTest(unittest.TestCase):
         self.runtime.shutdown()
         self.tmp.cleanup()
 
-    def test_catalog_drive_and_example(self):
+    def test_catalog_drive_and_notas(self):
         catalog = self.runtime.catalog()
         ids = {s["id"]: s for s in catalog["services"]}
         self.assertEqual(catalog["platform"], "PocketServer")
@@ -215,7 +215,7 @@ class ApiTest(unittest.TestCase):
         health = self.app.stats.health()
         self.assertEqual(health["api_version"], "v1")
         self.assertEqual(health["profile"], "low")
-        self.assertEqual(health["version"], "1.35.2")
+        self.assertEqual(health["version"], "1.36.2")
 
 
 class BootstrapMigrationTest(unittest.TestCase):
@@ -223,6 +223,13 @@ class BootstrapMigrationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp) / "data"
             first = bootstrap_tool.bootstrap(ROOT, data)
+            # Sin servicio de ejemplo duplicado: Notas es el real
+            # del catálogo y el bootstrap no deja manifiesto.
+            self.assertFalse(
+                (data / "services" / "notas" / "service.json")
+                .exists())
+            self.assertNotIn("manifiesto notas-ejemplo",
+                             first["created"])
             token = (data / "token.txt").read_text().strip()
             second = bootstrap_tool.bootstrap(ROOT, data)
             self.assertEqual((data / "token.txt").read_text().strip(),

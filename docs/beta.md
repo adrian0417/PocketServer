@@ -1,4 +1,4 @@
-# Guía beta y fiabilidad — PocketServer (NestStore v1.51.2 / servidor 1.35.2)
+# Guía beta y fiabilidad — PocketServer (app 1.56.0 / servidor 1.36.2)
 
 Para probar sin ser técnico y sin arriesgar fotos. Nada de esto
 borra datos, abre el router, crea cuentas ni sube nada a internet.
@@ -65,11 +65,8 @@ incrementales y la restauración los necesita todos.
 
 ## 5. Publicación (estado honesto)
 
-- **Licencia: Apache-2.0** (ver `LICENSE`/`NOTICE`)
-  (compatible con AndroidX/OkHttp, concesión de patentes), con
-  MIT y AGPL-3.0 como alternativas. No está impuesta: hasta
-  elegirla rigen los derechos por defecto y no es open source.
-- **Remoto Git: ninguno.** No se ha subido nada ni creado cuentas.
+- **Licencia: Apache-2.0** (ver `LICENSE`/`NOTICE`).
+- **Código publicado en GitHub** (`adrian0417/PocketServer`).
 - **Firma release: preparada** con keystore externo fuera del
   repositorio (variables `NESTSTORE_*`); sin keystore no hay
   APK/AAB publicable, y cambiar de firma impediría actualizar

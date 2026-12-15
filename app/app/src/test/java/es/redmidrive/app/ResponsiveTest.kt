@@ -63,6 +63,33 @@ class ResponsiveTest {
     }
 
     @Test
+    fun `gutter fino y carril de scrubber solo cuando es visible`() {
+        // Separación entre fotos: 3 dp en cualquier ancho/densidad.
+        for (width in listOf(320, 360, 411, 600, 840)) {
+            assertEquals(3, Responsive.gallerySpacingDp(window(width)))
+        }
+        assertEquals(3, Responsive.GALLERY_GUTTER_DP)
+        // Sin scrubber manda el padding de pantalla; con scrubber
+        // se reserva su carril entero a la derecha.
+        val phone = window(411)
+        assertEquals(16, Responsive.galleryRightPaddingDp(phone, false))
+        assertEquals(
+            Responsive.SCRUBBER_LANE_DP,
+            Responsive.galleryRightPaddingDp(phone, true))
+        assertEquals(
+            411 - 16 - Responsive.SCRUBBER_LANE_DP,
+            Responsive.galleryAvailableWidthDp(phone, scrubberLane = true))
+        assertEquals(
+            411 - 32,
+            Responsive.galleryAvailableWidthDp(phone, scrubberLane = false))
+        // En expanded el carril sigue ganando al padding (32 dp).
+        assertEquals(
+            Responsive.SCRUBBER_LANE_DP,
+            Responsive.galleryRightPaddingDp(window(840), true))
+        assertEquals(32, Responsive.galleryRightPaddingDp(window(840), false))
+    }
+
+    @Test
     fun `etiqueta de sincronizacion nunca se parte`() {
         assertEquals(
             "Sincronizar",
@@ -193,10 +220,19 @@ class ResponsiveTest {
             for (fontScale in listOf(1f, 1.3f, 1.5f)) {
                 val w = window(width, fontScale = fontScale)
                 val content = Responsive.navBarHeightDp(w)
-                // El destino completo (icono+etiqueta+píldora) cabe en el
-                // área útil: padding de barra 6+6 + contenido del destino.
-                assertTrue(
-                    content >= 12 + Responsive.navItemContentHeightDp(w)
+                // El destino completo (icono+etiqueta+píldora) cabe
+                // dentro de la cápsula: padding de barra + márgenes y
+                // padding de cápsula + contenido del destino. Sin
+                // reservar la cápsula, Notes/NestStore se recortaban
+                // en vertical aunque Home/Settings se vieran bien.
+                val capsuleChrome =
+                    2 * (Responsive.NAV_CAPSULE_MARGIN_DP +
+                        Responsive.NAV_CAPSULE_PADDING_DP)
+                assertEquals(
+                    Responsive.NAV_BAR_TOP_PADDING_DP + capsuleChrome +
+                        Responsive.navItemContentHeightDp(w) +
+                        Responsive.NAV_BAR_BOTTOM_PADDING_DP,
+                    content
                 )
                 for (inset in listOf(0, 24, 48)) {
                     assertEquals(
@@ -204,15 +240,21 @@ class ResponsiveTest {
                         Responsive.navBarTotalHeightDp(w, inset)
                     )
                     assertEquals(
-                        6 + inset,
+                        Responsive.NAV_BAR_BOTTOM_PADDING_DP + inset,
                         Responsive.navBarBottomPaddingDp(inset)
                     )
-                    // Área que queda para destinos tras padding+inset.
+                    // Área que queda para el destino dentro de la
+                    // cápsula tras padding de barra, cápsula e inset.
                     val usable = Responsive.navBarTotalHeightDp(w, inset) -
-                        6 - Responsive.navBarBottomPaddingDp(inset)
+                        Responsive.NAV_BAR_TOP_PADDING_DP -
+                        Responsive.navBarBottomPaddingDp(inset) -
+                        capsuleChrome
+                    assertEquals(
+                        Responsive.navItemContentHeightDp(w), usable)
+                    // Home/Settings, fuera de la cápsula, también caben.
                     assertTrue(
-                        usable >= Responsive.navItemContentHeightDp(w)
-                    )
+                        usable + capsuleChrome >=
+                            Responsive.navItemContentHeightDp(w))
                 }
             }
         }
@@ -221,14 +263,16 @@ class ResponsiveTest {
             Responsive.navBarHeightDp(window(411)),
             Responsive.navBarTotalHeightDp(window(411), -10)
         )
-        assertEquals(6, Responsive.navBarBottomPaddingDp(-10))
+        assertEquals(
+            Responsive.NAV_BAR_BOTTOM_PADDING_DP,
+            Responsive.navBarBottomPaddingDp(-10))
     }
 
     @Test
     fun `etiqueta y destino crecen con la fuente`() {
-        assertEquals(18, Responsive.navLabelHeightDp(window(411)))
+        assertEquals(20, Responsive.navLabelHeightDp(window(411)))
         assertTrue(
-            Responsive.navLabelHeightDp(window(411, fontScale = 1.5f)) >= 27
+            Responsive.navLabelHeightDp(window(411, fontScale = 1.5f)) >= 30
         )
         assertTrue(
             Responsive.navBarHeightDp(window(411, fontScale = 1.5f)) >

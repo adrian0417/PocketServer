@@ -32,7 +32,7 @@ class MetricsTests(unittest.TestCase):
             d.upload()
             status, diag = d.request("GET", "/api/diagnostics")
             self.assertEqual(status, 200, diag)
-            self.assertEqual(diag["server_version"], "1.35.2")
+            self.assertEqual(diag["server_version"], "1.36.2")
             self.assertEqual(diag["schema_version"], 19)
             self.assertEqual(diag["catalog"]["live_files"], 1)
             routes = {r["route"] for r in diag["metrics"]["routes"]}

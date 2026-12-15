@@ -8,7 +8,8 @@ package es.redmidrive.app
  * para siempre (descubrimiento, QR, temas).
  */
 object Brand {
-    const val NAME = "NestStore"
+    const val NAME = "PocketServer"
+    const val DEFAULT_SERVICE_NAME = "NestStore"
     const val SERVICE = "neststore"
     const val LEGACY_SERVICE = "redmi-drive"
     const val SERVICE_TYPE = "_neststore._tcp."

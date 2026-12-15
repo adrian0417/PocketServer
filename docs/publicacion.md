@@ -1,9 +1,9 @@
 # Publicación y releases
 
-Estado (app 1.51.2 / servidor 1.35.2, fase 4 bloque E): monorepo local listo para publicar; **sin remoto creado,
-sin cuentas, sin subir nada**. Antes de subir a cualquier forge,
-completa el checklist. Esta guía no automatiza la subida a
-propósito.
+Estado (app 1.56.0 / servidor 1.36.2): **código publicado en
+GitHub** (`adrian0417/PocketServer`), licencia Apache-2.0. El
+checklist siguiente conserva los bloqueos de release que siguen
+vigentes (firma, beta); esta guía no automatiza subidas.
 
 ## Checklist previo (bloqueante)
 
@@ -26,12 +26,6 @@ propósito.
 - [ ] `scripts/scan-secrets.sh` en verde y revisión manual de
       `git log -p` (el historial inicial debe nacer limpio: sin
       secretos, datos, builds, IPs ni nombres personales).
-- [ ] Identidad Git real del autor (el commit local inicial usa
-      placeholder `adrian@localhost`; enmiéndalo antes de subir:
-      `git commit --amend --author=...` o reescribe el historial).
-- [ ] Decidir visibilidad (público/privado) y forge; crear el
-      remoto a mano y `git remote add origin <url>` + push.
-      Alternativa sin cuenta previa: `git bundle` (ver abajo).
 - [ ] Beta cerrada con hardware variado antes de publicación
       abierta: guía lista en `docs/beta.md` (hardware variado y
       no técnicos, segundo nodo paso a paso); falta ejecutarla
@@ -70,7 +64,7 @@ tarball reproducible y build+tests Android (APK debug y AAB
 release sin firmar) en cada push/PR. La workflow de release se
 dispara con tags `app-v*`/`server-v*` y sube los artefactos de
 `dist/`; la firma en CI exige secretos del forge (`NESTSTORE_*`),
-nunca en el repo. Nada de esto se ejecuta hasta que exista remoto.
+nunca en el repo.
 
 ## Bundle listo para remoto futuro
 

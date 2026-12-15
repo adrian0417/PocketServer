@@ -75,7 +75,7 @@ class I18nUnitTests(unittest.TestCase):
             self.assertEqual(groups["notes"]["count"], 1)
             home = svc.home("en")
             self.assertEqual(home["title"], "Home by services")
-            self.assertEqual(home["services"][0]["name"], "Drive")
+            self.assertEqual(home["services"][0]["name"], "NestStore")
             self.assertTrue(home["quick_actions"])
 
 
@@ -108,7 +108,9 @@ class ExperienceHttpTests(unittest.TestCase):
             self.assertEqual(notas["name"], "Notes")
             self.assertEqual(
                 [a["id"] for a in home["quick_actions"]][:2],
-                ["search", "upload"])
+                ["upload", "gallery"])
+            self.assertNotIn(
+                "search", [a["id"] for a in home["quick_actions"]])
 
             status, home_es = d.request(
                 "GET", "/api/experience/home",
@@ -235,6 +237,43 @@ class ExperienceHttpTests(unittest.TestCase):
         # Desconocido con fragmento conocido: original entero.
         unknown = "Inventado en el servidor mañana"
         self.assertEqual(translate_ui_text(unknown, "en"), unknown)
+
+    def test_web_reliability_logs_no_mix(self):
+        # Bloque i18n v1.54: pasos/notas conocidos de Fiabilidad
+        # (migración, expansión, restauración) y compuestos web
+        # sin mezcla; hashes/nombres quedan intactos.
+        cases = {
+            "1. En el servidor nuevo instala NestStore y deja un "
+            "directorio de datos vacío.":
+                "1. On the new server install NestStore and leave "
+                "an empty data directory.",
+            "5. Solo tras verificar, retira el origen. El origen "
+            "no se borra en ningún paso automático.":
+                "5. Only after verifying, retire the source. The "
+                "source is not deleted in any automatic step.",
+            "Plan en seco: no se ha copiado, movido ni borrado "
+            "nada, y la cuota actual no ha cambiado.":
+                "Dry-run plan: nothing was copied, moved or "
+                "deleted, and the current quota has not changed.",
+            "El clúster no sustituye la copia externa":
+                "The cluster does not replace the external backup",
+            "2 paquetes en cadena": "2 packages in the chain",
+            "4. Arranca con DRIVE_DATA_DIR=<volumen>/neststore-"
+            "data y DRIVE_QUOTA_BYTES=123.":
+                "4. Start with DRIVE_DATA_DIR=<volume>/neststore-"
+                "data and DRIVE_QUOTA_BYTES=123.",
+            "Migración sin secretos": "Secret-free migration",
+        }
+        for spanish, english in cases.items():
+            self.assertEqual(
+                translate_ui_text(spanish, "en"), english, spanish)
+            self.assertEqual(
+                translate_ui_text(spanish, "es"), spanish)
+            self.assertFalse(has_spanish_residual(english), english)
+        # El resultado JSON de Fiabilidad traduce solo mensajes
+        # conocidos (trKnownValues), no datos crudos.
+        self.assertIn("trKnownValues", INDEX_HTML)
+        self.assertIn("trUi(label)", INDEX_HTML)
 
 
 if __name__ == "__main__":

@@ -20,12 +20,17 @@ import es.redmidrive.app.UiKit.dangerButton
 import es.redmidrive.app.UiKit.primaryButton
 import es.redmidrive.app.UiKit.secondaryButton
 import es.redmidrive.app.UiKit.sectionTitle
+import es.redmidrive.app.UiLogic
+import es.redmidrive.app.UiKit
+import es.redmidrive.app.i18n.I18n
+import es.redmidrive.app.settings.SectionLoad
 import es.redmidrive.app.settings.Settings
+import es.redmidrive.app.settings.SettingsScaffoldLogic
 
 /**
  * Sección Ajustes del bloque C3 (v1.27.0): copia cifrada/programada
  * con frase no almacenada, restauración guiada (dry-run),
- * multi-dispositivo y personas desactivadas. Contra servidor
+ * multi-dispositivo. Contra servidor
  * anterior cada acción muestra el error sin romper Ajustes.
  */
 object C3Ui {
@@ -67,36 +72,75 @@ object C3Ui {
                     error("SHA-256 no coincide: borra ese archivo y " +
                         "reinténtalo; no lo des por válido.")
                 }
-                "Paquete cifrado descargado y verificado " +
-                    "($bytes bytes). Guárdalo fuera de NestStore junto " +
-                    "con tu frase (sin ella es irrecuperable) y " +
-                    "confirma la copia en la pestaña Copias."
-            }.getOrElse { "Error: ${it.message ?: it.javaClass.simpleName}" }
+                I18n.t(
+                    "backup.downloaded", I18n.current,
+                    UiKit.formatBytes(bytes))
+            }.getOrElse {
+                I18n.t(
+                    "section.load_error", I18n.current,
+                    UiLogic.friendlyError(it.message))
+            }
             activity.runOnUiThread { status?.text = msg }
         }
         return true
     }
 
     /**
-     * [parent] es el destino por defecto; en v1.30.0 cada bloque va
-     * a su scaffold de Ajustes (copia→Almacenamiento, multi-
-     * dispositivo y personas→Seguridad) sin duplicar controles.
+     * [parent] es el destino por defecto; cada bloque va a su
+     * scaffold de Ajustes (copia→Almacenamiento, multi-
+     * dispositivo→Seguridad) sin duplicar controles. Personas
+     * vive solo en Experiencia (opt-in real); aquí ya no hay una
+     * segunda tarjeta muerta en Seguridad.
      */
     fun build(
         activity: Activity, parent: LinearLayout, settings: Settings,
         repository: GalleryRepository,
         backupParent: LinearLayout = parent,
         devicesParent: LinearLayout = parent,
-        peopleParent: LinearLayout = parent
+        registerAutoLoad: (
+            SettingsScaffoldLogic.Section, () -> Unit
+        ) -> Unit = { _, _ -> },
+        onOpenBackups: () -> Unit = {}
     ) {
-        fun run(status: TextView, work: () -> String) {
-            status.text = "Trabajando…"
+        fun run(
+            status: TextView, load: SectionLoad? = null,
+            work: () -> String
+        ) {
+            status.text = I18n.t("common.working")
             thread {
-                val msg = runCatching(work).getOrElse {
-                    "Error: ${it.message ?: it.javaClass.simpleName}"
+                val result = runCatching(work)
+                activity.runOnUiThread {
+                    status.text = result.getOrElse {
+                        I18n.t(
+                            "section.load_error", I18n.current,
+                            UiLogic.friendlyError(it.message))
+                    }
+                    if (result.isSuccess) load?.markLoaded()
                 }
-                activity.runOnUiThread { status.text = msg }
             }
+        }
+        fun autoLoad(
+            status: TextView, load: SectionLoad,
+            section: SettingsScaffoldLogic.Section,
+            work: () -> String
+        ): (Boolean) -> Unit {
+            fun refresh(force: Boolean) {
+                if (!load.begin(force)) return
+                status.text = I18n.t("common.loading")
+                thread {
+                    val result = runCatching(work)
+                    activity.runOnUiThread {
+                        load.finish(result.isSuccess)
+                        status.text = result.getOrElse {
+                            I18n.t(
+                                "section.load_error", I18n.current,
+                                UiLogic.friendlyError(it.message))
+                        }
+                    }
+                }
+            }
+            registerAutoLoad(section) { refresh(false) }
+            return { force -> refresh(force) }
         }
         fun client() = repository.analysisClient()
         fun num(v: Any?): Long = (v as? Number)?.toLong() ?: 0L
@@ -109,7 +153,8 @@ object C3Ui {
         // externa/integridad/…) y no debe quedar enterrada tras
         // esa tarjeta al desplegar la sección o buscarla.
         es.redmidrive.app.reliability.ReliabilityUi.build(
-            activity, backupParent, repository)
+            activity, backupParent, repository,
+            registerAutoLoad, onOpenBackups)
 
         // ---- Copia cifrada y programada ----
         backupParent.addView(activity.sectionTitle("Copia cifrada y programada"))
@@ -121,7 +166,10 @@ object C3Ui {
                 "NestStore; no es copia externa hasta descargarlo fuera " +
                 "y confirmar en Copias.")
         backupCard.addView(backupStatus)
-        fun refreshSchedule(status: TextView) = run(status) {
+        val scheduleLoad = SectionLoad()
+        val refreshSchedule = autoLoad(
+            backupStatus, scheduleLoad,
+            SettingsScaffoldLogic.Section.STORAGE) {
             val d = client().c2Get("backups", "schedule")
             @Suppress("UNCHECKED_CAST")
             val ready = d["ready_backup"] as? Map<String, Any?>
@@ -137,12 +185,16 @@ object C3Ui {
                 } else ""
         }
         backupCard.addView(activity.secondaryButton(
-            "Ver estado de la programación", R.drawable.ic_backup) {
-            refreshSchedule(backupStatus)
+            "Actualizar", R.drawable.ic_refresh) {
+            refreshSchedule(true)
+        })
+        backupCard.addView(activity.secondaryButton(
+            I18n.t("backup.open"), R.drawable.ic_backup) {
+            onOpenBackups()
         })
         backupCard.addView(activity.secondaryButton(
             "Programar cada 7 días (recordatorio a los 3)") {
-            run(backupStatus) {
+            run(backupStatus, scheduleLoad) {
                 client().c2Put(
                     mapOf("enabled" to true, "interval_days" to 7,
                         "reminder_after_days" to 3),
@@ -154,7 +206,7 @@ object C3Ui {
         })
         backupCard.addView(activity.secondaryButton(
             "Desactivar programación") {
-            run(backupStatus) {
+            run(backupStatus, scheduleLoad) {
                 client().c2Put(
                     mapOf("enabled" to false, "interval_days" to 7,
                         "reminder_after_days" to 3),
@@ -200,10 +252,11 @@ object C3Ui {
             "Cifrar el paquete listo", R.drawable.ic_check) {
             val id = readyBackupId
             if (id == null) {
-                backupStatus.text = "Primero pulsa «Ver estado» (y " +
-                    "prepara un paquete en Copias si no hay ninguno)."
+                backupStatus.text = "No hay paquete listo para " +
+                    "cifrar: prepáralo en Copias y pulsa " +
+                    "«Actualizar»."
             } else passphraseDialog("Cifrar paquete") { passphrase ->
-                run(backupStatus) {
+                run(backupStatus, scheduleLoad) {
                     val d = client().c2Post(
                         mapOf("passphrase" to passphrase),
                         "backups", id, "encrypt")
@@ -213,8 +266,9 @@ object C3Ui {
                         as? String
                     encryptedName = backup?.get("encrypted_filename")
                         as? String
-                    "Cifrado y verificado en el servidor: $encryptedName. " +
-                        "Ahora descárgalo fuera con el botón siguiente."
+                    I18n.t(
+                        "backup.encrypted_done", I18n.current,
+                        encryptedName.orEmpty())
                 }
             }
         })
@@ -224,7 +278,7 @@ object C3Ui {
             val name = encryptedName
             if (id == null || name == null) {
                 backupStatus.text = "No hay paquete cifrado listo: " +
-                    "ver estado y cifrar primero."
+                    "cífralo primero con el botón anterior."
             } else {
                 pendingBackupId = id
                 pendingExpectedSha = encryptedSha
@@ -241,16 +295,23 @@ object C3Ui {
             "Restauración guiada (dry-run, no toca datos)") {
             val id = readyBackupId
             if (id == null) {
-                backupStatus.text = "Ver estado primero: hace falta " +
-                    "un paquete listo para simular."
-            } else run(backupStatus) {
+                backupStatus.text = "Hace falta un paquete listo " +
+                    "para simular: prepáralo en Copias y pulsa " +
+                    "«Actualizar»."
+            } else run(backupStatus, scheduleLoad) {
                 val d = client().c2Post(
                     emptyMap(), "backups", id, "restore-dry-run")
-                "Dry-run: verificado=${d["verified"]} · " +
-                    "${d["files"]} archivos · ya presentes " +
-                    "${d["already_present"]} · se crearían " +
-                    "${d["would_create"]}. Datos reales intactos. " +
-                    "${d["next_step"]}"
+                I18n.t(
+                    "backup.dryrun", I18n.current,
+                    I18n.t(
+                        if (d["verified"] == true) {
+                            "rel.verified_yes"
+                        } else {
+                            "rel.verified_no"
+                        }),
+                    I18n.formatNumber(num(d["files"])),
+                    I18n.formatNumber(num(d["already_present"])),
+                    I18n.formatNumber(num(d["would_create"])))
             }
         })
         backupParent.addView(backupCard)
@@ -265,9 +326,35 @@ object C3Ui {
                 "completa pide frase maestra en la web; aquí ves tu " +
                 "perfil). Revocar sigue en Dispositivos.")
         devicesCard.addView(devicesStatus)
+        val devicesLoad = SectionLoad()
+        val refreshDevices = autoLoad(
+            devicesStatus, devicesLoad,
+            SettingsScaffoldLogic.Section.SECURITY) {
+            val d = client().c2Get("devices", "me", "profile")
+            @Suppress("UNCHECKED_CAST")
+            val profile = d["profile"] as? Map<String, Any?>
+            @Suppress("UNCHECKED_CAST")
+            val summary = profile?.get("filter_summary")
+                as? Map<String, Any?>
+            val albumId = profile?.get("target_album_id")
+                ?.toString().orEmpty()
+            val albumName = if (albumId.isBlank()) {
+                null
+            } else {
+                runCatching {
+                    client().listAlbums()
+                        .firstOrNull { it.id == albumId }?.name
+                }.getOrNull()
+            }
+            DeviceProfileLogic.profileLine(summary, albumName)
+        }
+        devicesCard.addView(activity.secondaryButton(
+            "Actualizar", R.drawable.ic_refresh) {
+            refreshDevices(true)
+        })
         devicesCard.addView(activity.secondaryButton(
             "Publicar filtros de este dispositivo") {
-            run(devicesStatus) {
+            run(devicesStatus, devicesLoad) {
                 val filters = settings.uploadFilters
                 val summary = DeviceProfileLogic.filterSummary(
                     mode = filters.folderMode.name.lowercase(),
@@ -277,58 +364,14 @@ object C3Ui {
                         .filter { filters.categoryEnabled(it) }
                         .map { it.name.lowercase() },
                     autoUpload = true)
-                val d = client().c2Put(
+                client().c2Put(
                     mapOf("filter_summary" to summary,
                         "target_folder" to ""),
                     "devices", "me", "profile")
-                "Perfil publicado para este dispositivo: " +
-                    "${d["device_id"]}. Los filtros locales no han " +
-                    "cambiado; esto solo los hace visibles."
-            }
-        })
-        devicesCard.addView(activity.secondaryButton(
-            "Ver mi perfil de dispositivo") {
-            run(devicesStatus) {
-                val d = client().c2Get("devices", "me", "profile")
-                @Suppress("UNCHECKED_CAST")
-                val profile = d["profile"] as? Map<String, Any?>
-                "Dispositivo ${d["device_id"] ?: "—"} · filtros " +
-                    "${profile?.get("filter_summary")} · álbum " +
-                    "destino ${profile?.get("target_album_id") ?: "—"}"
+                I18n.t("devices.published")
             }
         })
         devicesParent.addView(devicesCard)
 
-        // ---- Personas (desactivado) ----
-        peopleParent.addView(activity.sectionTitle("Personas"))
-        val peopleCard = activity.card()
-        val peopleStatus = activity.caption(PeopleLogic.EXPLANATION)
-        peopleCard.addView(peopleStatus)
-        peopleCard.addView(activity.secondaryButton(
-            "Ver estado en el servidor") {
-            run(peopleStatus) {
-                val d = client().c2Get("people", "status")
-                "Activado=${d["enabled"]} · disponible=" +
-                    "${d["available"]} · plantillas guardadas=" +
-                    "${d["templates_stored"]}. ${d["reason"]}"
-            }
-        })
-        peopleCard.addView(activity.dangerButton(
-            "Borrar datos de personas") {
-            AlertDialog.Builder(activity)
-                .setTitle("Borrar datos de personas")
-                .setMessage(
-                    "Se borra cualquier dato de personas/caras y " +
-                        "queda desactivado. Hoy no hay plantillas, " +
-                        "pero el borrado es total e idempotente.")
-                .setPositiveButton("Borrar") { _, _ ->
-                    run(peopleStatus) {
-                        client().c2Delete("people", "data")
-                        "Datos de personas borrados; sigue desactivado."
-                    }
-                }
-                .setNegativeButton("Cancelar", null).showTranslated()
-        })
-        peopleParent.addView(peopleCard)
     }
 }

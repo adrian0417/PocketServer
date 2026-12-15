@@ -2,6 +2,7 @@ package es.redmidrive.app
 
 import es.redmidrive.app.reliability.ReliabilityLogic
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -63,7 +64,7 @@ class ReliabilityBlock4Test {
         assertTrue(text.contains("Batería: no consta"))
         assertTrue(text.contains("Temperatura: no consta"))
         assertTrue(text.contains("cuota alta"))
-        assertTrue(text.contains("Sin volúmenes SD/USB"))
+        assertTrue(text, text.contains("Sin tarjetas ni discos"))
     }
 
     @Test
@@ -73,9 +74,9 @@ class ReliabilityBlock4Test {
             "publication" to mapOf("license" to mapOf(
                 "spdx" to "Apache-2.0")),
             "expansion" to mapOf("volumes" to emptyList<Any>())))
-        assertTrue(text.contains("sin remoto Git"))
-        assertTrue(text.contains("Apache-2.0 aplicada"))
-        assertTrue(text.contains("keystore externo"))
+        assertTrue(text, text.contains("nada se ha subido fuera"))
+        assertTrue(text, text.contains("licencia Apache-2.0"))
+        assertFalse(text.contains("keystore"))
     }
 
     @Test
@@ -85,11 +86,11 @@ class ReliabilityBlock4Test {
             "checked_objects" to 10L, "referenced_objects" to 10L,
             "missing_count" to 1L, "corrupt_count" to 0L,
             "db_ok" to true))
-        assertTrue(integrity.contains("nada se ha borrado"))
+        assertTrue(integrity, integrity.contains("no se ha borrado"))
         val rehearsal = ReliabilityLogic.rehearsalText(mapOf(
             "verified" to true, "files" to 3L,
             "objects_verified" to 3L, "would_create" to 0L,
             "next_step" to "Restaurar en destino vacío."))
-        assertTrue(rehearsal.contains("datos reales intactos"))
+        assertTrue(rehearsal.contains("tus datos intactos"))
     }
 }

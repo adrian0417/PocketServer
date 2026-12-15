@@ -12,14 +12,16 @@ residente de archivos/fotos (subida automática, galería, álbumes y
 copias incrementales opcionalmente cifradas). El resto del catálogo
 —Notas, Voz, Asistente, Sensores y servicios propios
 por manifiesto— se instala, activa, desactiva y configura según
-necesidad. Incluye web LAN equivalente y español/English en las
-superficies principales.
+necesidad. Música, Documentos y Copias son funciones de NestStore,
+no servicios separados. Incluye una web LAN complementaria (no
+equivalente a la app: la gestión completa vive en el cliente
+Android) y español/English en las superficies principales.
 
 | Componente | Versión | Qué es |
 |---|---|---|
-| `app/` | 1.51.2 (versionCode 69) | Cliente Android Kotlin, minSdk 29 |
-| `server/` | 1.35.2 (schema v19) | Servidor Python solo-stdlib (Pillow opcional), Termux/Linux |
-| `services/` | — | Catálogo/manifiestos de servicios ligeros |
+| `app/` | 1.64.0 (versionCode 86) | Cliente Android Kotlin, minSdk 29 |
+| `server/` | 1.36.2 (schema v19) | Servidor Python solo-stdlib (Pillow opcional), Termux/Linux |
+| `services/` | — | Guía de servicios ligeros y manifiestos propios |
 | `shared/` | API v1 | Contrato y versiones |
 | `docs/` | — | Instalación, publicación, arquitectura |
 | `scripts/` | — | Build, empaquetado, tests, escaneo |

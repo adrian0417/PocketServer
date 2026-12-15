@@ -3,6 +3,7 @@ package es.redmidrive.app.sync
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import es.redmidrive.app.i18n.I18n
 
 /**
  * Diagnóstico de fiabilidad sin secretos: descubrimiento LAN y origen de
@@ -14,6 +15,15 @@ enum class DiscoveryMethod(val label: String) {
     MDNS("mDNS"),
     BROADCAST("broadcast LAN"),
     SCAN("escaneo LAN");
+
+    /** Etiqueta visible localizada (label ES queda para mensajes
+     *  almacenados, que se traducen al mostrarlos). */
+    val localizedLabel: String get() = I18n.t(when (this) {
+        LAST_URL -> "relsync.method.last_url"
+        MDNS -> "relsync.method.mdns"
+        BROADCAST -> "relsync.method.broadcast"
+        SCAN -> "relsync.method.scan"
+    })
 
     companion object {
         fun fromName(name: String?): DiscoveryMethod? =
@@ -33,9 +43,22 @@ data class DiscoveryAttempt(
             outcome.cleanField().replace(',', ';')
 
     fun summary(): String {
-        val seconds = String.format(Locale("es", "ES"), "%.1f", durationMs / 1000.0)
-        val candidateText = if (candidates == 1) "1 candidato" else "$candidates candidatos"
-        return "${method.label}: $outcome ($candidateText, $failures fallos, $seconds s)"
+        // Localizado al mostrar: outcome almacenado puede ser un
+        // mensaje conocido ES (sin candidatos/encontrado/timeout…)
+        // y se traduce; datos (URL) quedan intactos.
+        val candidateText = if (candidates == 1) {
+            I18n.t("relsync.candidate.one")
+        } else {
+            I18n.t("relsync.candidate.other", I18n.current,
+                I18n.formatNumber(candidates.toLong()))
+        }
+        return I18n.t(
+            "relsync.attempt", I18n.current,
+            method.localizedLabel,
+            I18n.translateUiText(outcome),
+            candidateText,
+            I18n.formatNumber(failures.toLong()),
+            I18n.formatDecimal(durationMs / 1000.0))
     }
 
     companion object {
@@ -77,17 +100,30 @@ data class DiscoveryDiagnostic(
 
     fun summary(): String {
         val whenText = formatReliabilityTime(atMs)
-        val seconds = String.format(Locale("es", "ES"), "%.1f", durationMs / 1000.0)
+        val seconds = I18n.formatDecimal(durationMs / 1000.0)
         val head = if (found) {
-            "Último descubrimiento $whenText: encontrado por " +
-                "${method?.label ?: "método desconocido"} en ${url ?: "URL desconocida"} " +
-                "en $seconds s" + if (isTest) " (prueba sin última URL)." else "."
+            I18n.t(
+                "relsync.discovery.found", I18n.current, whenText,
+                method?.localizedLabel
+                    ?: I18n.t("relsync.method.unknown"),
+                url ?: I18n.t("relsync.url.unknown"), seconds)
         } else {
-            "Último descubrimiento $whenText: no encontrado en $seconds s" +
-                if (isTest) " (prueba sin última URL)." else "."
+            I18n.t(
+                "relsync.discovery.not_found", I18n.current,
+                whenText, seconds)
+        } + if (isTest) {
+            I18n.t("relsync.discovery.test") + "."
+        } else {
+            "."
         }
         val detail = attempts.joinToString("\n") { "• ${it.summary()}" }
-        return if (detail.isEmpty()) "$head\n$message" else "$head\n$detail"
+        // message almacenado: mensaje conocido ES -> EN al mostrar;
+        // si no se conoce, se conserva tal cual (sin mezclar).
+        return if (detail.isEmpty()) {
+            "$head\n${I18n.translateUiText(message)}"
+        } else {
+            "$head\n$detail"
+        }
     }
 
     companion object {
@@ -119,6 +155,15 @@ enum class SyncTrigger(val label: String, val automatic: Boolean) {
     BOOT("arranque del teléfono", true),
     UNKNOWN("origen desconocido", true);
 
+    val localizedLabel: String get() = I18n.t(when (this) {
+        MANUAL -> "relsync.trigger.manual"
+        MANUAL_QUEUE -> "relsync.trigger.manual_queue"
+        PERIODIC -> "relsync.trigger.periodic"
+        MEDIA_CHANGE -> "relsync.trigger.media_change"
+        BOOT -> "relsync.trigger.boot"
+        UNKNOWN -> "relsync.trigger.unknown"
+    })
+
     companion object {
         fun fromName(name: String?): SyncTrigger =
             entries.firstOrNull { it.name == name } ?: UNKNOWN
@@ -136,7 +181,11 @@ data class SyncDiagnostic(
     ).joinToString("|")
 
     fun line(): String =
-        "${formatReliabilityTime(atMs)} · ${trigger.label} · $result: $summary"
+        // result/summary almacenados son mensajes conocidos ES:
+        // se traducen al mostrar, sin tocar nombres de archivo.
+        "${formatReliabilityTime(atMs)} · ${trigger.localizedLabel} · " +
+            "${I18n.translateUiText(result)}: " +
+            I18n.translateUiText(summary)
 
     companion object {
         fun decode(raw: String): SyncDiagnostic? {
@@ -188,42 +237,50 @@ object ReliabilityLogic {
     )
 
     fun blockers(snapshot: ConstraintSnapshot): List<String> = buildList {
-        if (!snapshot.autoSync) add("subida automática pausada en Ajustes")
-        if (!snapshot.hasCredential) add("dispositivo sin emparejar")
-        if (!snapshot.hasPhotoPermission) add("sin permiso de fotos")
-        if (!snapshot.unmeteredNetwork) {
-            add("sin red no medida (Wi-Fi de casa no detectada)")
+        if (!snapshot.autoSync) add(I18n.t("relsync.blocker.auto"))
+        if (!snapshot.hasCredential) {
+            add(I18n.t("relsync.blocker.credential"))
         }
-        if (snapshot.batteryLow) add("batería baja sin cargar")
+        if (!snapshot.hasPhotoPermission) {
+            add(I18n.t("relsync.blocker.permission"))
+        }
+        if (!snapshot.unmeteredNetwork) {
+            add(I18n.t("relsync.blocker.network"))
+        }
+        if (snapshot.batteryLow) add(I18n.t("relsync.blocker.battery"))
         if (!snapshot.ignoringBatteryOptimization) {
-            add("optimización de batería activa para la app")
+            add(I18n.t("relsync.blocker.optimization"))
         }
     }
 
     fun workStateLabel(state: String): String = when (state) {
-        "ENQUEUED" -> "en cola"
-        "RUNNING" -> "ejecutándose"
-        "BLOCKED" -> "bloqueado por dependencias"
-        "SUCCEEDED" -> "completado"
-        "FAILED" -> "falló"
-        "CANCELLED" -> "cancelado"
-        else -> state.lowercase(Locale("es", "ES"))
+        "ENQUEUED" -> I18n.t("relsync.work.enqueued")
+        "RUNNING" -> I18n.t("relsync.work.running")
+        "BLOCKED" -> I18n.t("relsync.work.blocked")
+        "SUCCEEDED" -> I18n.t("relsync.work.succeeded")
+        "FAILED" -> I18n.t("relsync.work.failed")
+        "CANCELLED" -> I18n.t("relsync.work.cancelled")
+        else -> state.lowercase(Locale.ROOT)
     }
 
     fun nextAttemptText(nextScheduleMs: Long, nowMs: Long): String? {
         if (nextScheduleMs <= 0L) return null
         val deltaMs = nextScheduleMs - nowMs
         return when {
-            deltaMs <= 60_000L -> "próximo intento: en cuanto Android lo permita"
-            deltaMs < 3_600_000L ->
-                "próximo intento aprox.: en ${deltaMs / 60_000L} min"
-            else -> "próximo intento aprox.: ${formatReliabilityTime(nextScheduleMs)}"
+            deltaMs <= 60_000L -> I18n.t("relsync.next.soon")
+            deltaMs < 3_600_000L -> I18n.t(
+                "relsync.next.minutes", I18n.current,
+                I18n.formatNumber(deltaMs / 60_000L))
+            else -> I18n.t(
+                "relsync.next.at", I18n.current,
+                formatReliabilityTime(nextScheduleMs))
         }
     }
 }
 
 fun formatReliabilityTime(atMs: Long): String =
-    SimpleDateFormat("dd/MM HH:mm:ss", Locale("es", "ES")).format(Date(atMs))
+    SimpleDateFormat("dd/MM HH:mm:ss", I18n.javaLocale())
+        .format(Date(atMs))
 
 private fun String.cleanField(): String =
     replace('|', ' ').replace('\n', ' ').replace('\r', ' ').trim()

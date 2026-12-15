@@ -41,7 +41,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "action.refresh": "Actualizar", "action.save": "Guardar",
         "action.forget": "Olvidar", "action.download": "Descargar",
         "action.cancel": "Cancelar", "action.open": "Abrir",
-        "service.drive": "Drive",
+        "service.drive": "NestStore",
         "service.drive.desc": "Archivos, galería, subidas y copias.",
         "service.notas": "Notas",
         "service.notas.desc": "Notas de texto bajo demanda.",
@@ -140,7 +140,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "action.refresh": "Refresh", "action.save": "Save",
         "action.forget": "Forget", "action.download": "Download",
         "action.cancel": "Cancel", "action.open": "Open",
-        "service.drive": "Drive",
+        "service.drive": "NestStore",
         "service.drive.desc": "Files, gallery, uploads and backups.",
         "service.notas": "Notes",
         "service.notas.desc": "On-demand text notes.",
@@ -618,6 +618,26 @@ WEB_ES_EN: dict[str, str] = {
     "Sin backup externo": "Without external backup",
     "Recuperación": "Recovery",
     "Sistema / System": "System / Sistema",
+    # Fiabilidad: pasos/notas conocidos (logs web)
+    "1. En el servidor nuevo instala NestStore y deja un directorio de datos vacío.": "1. On the new server install NestStore and leave an empty data directory.",
+    "2. Copia TODOS los paquetes confirmados en orden y restaura con tools/restore_backup.py --dest <vacío> (o tools/migrate_import.py para un directorio de datos, sin archivos de identidad ni frase).": "2. Copy ALL confirmed packages in order and restore with tools/restore_backup.py --dest <empty> (or tools/migrate_import.py for a data directory, without identity files or passphrase).",
+    "3. Arranca el destino: identidad y frase nuevas; re-empareja cada dispositivo.": "3. Start the destination: new identity and passphrase; pair each device again.",
+    "4. Verifica con POST /api/reliability/migration/import/verify pegando este manifiesto: digest y hashes deben coincidir.": "4. Verify with POST /api/reliability/migration/import/verify pasting this manifest: digest and hashes must match.",
+    "5. Solo tras verificar, retira el origen. El origen no se borra en ningún paso automático.": "5. Only after verifying, retire the source. The source is not deleted in any automatic step.",
+    "1. Haz primero una copia externa confirmada (guía de Copias): la expansión no sustituye al backup.": "1. First make a confirmed external backup (Backups guide): expansion does not replace the backup.",
+    "2. Para el servidor y copia el directorio de datos COMPLETO al volumen (sin token.txt/server-id.txt si cambias también de móvil; con ellos si es el mismo servidor y quieres conservar identidad).": "2. Stop the server and copy the COMPLETE data directory to the volume (without token.txt/server-id.txt if you are also changing phone; with them if it is the same server and you want to keep identity).",
+    "3. Verifica la copia: manifiesto de migración (digest de objetos) y una integridad completa.": "3. Verify the copy: migration manifest (object digest) and a full integrity check.",
+    "4. Comprueba /health, conteo de catálogo y una descarga; solo entonces retira la copia antigua.": "4. Check /health, catalogue count and a download; only then retire the old copy.",
+    "6. No retires la SD/USB con el servidor en marcha: sin root no hay expulsión segura desde Termux.": "6. Do not remove the SD/USB with the server running: without root there is no safe eject from Termux.",
+    "Plan en seco: no se ha copiado, movido ni borrado nada, y la cuota actual no ha cambiado.": "Dry-run plan: nothing was copied, moved or deleted, and the current quota has not changed.",
+    "Ensaya en temporal (no toca datos reales)": "Rehearse in a temporary area (does not touch real data)",
+    "Restaura todos los paquetes confirmados en orden con tools/restore_backup.py --verify-only": "Restore all confirmed packages in order with tools/restore_backup.py --verify-only",
+    "Arranca un servidor temporal sobre el destino y comprueba health/catálogo antes de usarlo": "Start a temporary server on the destination and check health/catalogue before using it",
+    "Con réplicas, apaga un nodo temporal y lee la biblioteca desde el otro": "With replicas, turn off a temporary node and read the library from the other",
+    "Repara/rebalancea y verifica réplicas deseadas/presentes en el mapa de nodos": "Repair/rebalance and verify desired/present replicas in the node map",
+    "El clúster no sustituye la copia externa": "The cluster does not replace the external backup",
+    "Beta con hardware variado y guía para no técnicos antes de publicación abierta.": "Beta with varied hardware and a guide for non-technical users before open publication.",
+    "SHA256SUMS junto a cada release local; verifica el SHA-256 antes de instalar.": "SHA256SUMS next to each local release; verify the SHA-256 before installing.",
 }
 
 # Plantillas compuestas completas (v1.47.2): espejo de los
@@ -740,6 +760,12 @@ _UI_PATTERNS = [
      "and devices are not touched."),
     (r"^Migración sin secretos: (.+)$",
      r"Secret-free migration: \1"),
+    (r"^(\d+) paquetes en cadena$",
+     r"\1 packages in the chain"),
+    (r"^4\. Arranca con DRIVE_DATA_DIR=<volumen>/neststore-"
+     r"data y DRIVE_QUOTA_BYTES=(\d+)\.$",
+     r"4. Start with DRIVE_DATA_DIR=<volume>/neststore-data "
+     r"and DRIVE_QUOTA_BYTES=\1."),
     (r"^Última copia externa confirmada: (.+)$",
      lambda m: "Last confirmed external backup: " +
      translate_ui_text(m.group(1), "en")),

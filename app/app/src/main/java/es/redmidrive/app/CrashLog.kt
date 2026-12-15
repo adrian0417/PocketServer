@@ -7,6 +7,7 @@ import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import es.redmidrive.app.i18n.I18n
 
 /**
  * Registro local del último fallo no capturado (sin secretos: nunca se
@@ -41,15 +42,39 @@ object CrashLog {
         }
     }
 
+    /**
+     * Etiquetas del resumen en el idioma activo: solo se traducen
+     * «Fecha:»/«Dónde:» y el contexto conocido de la segunda línea;
+     * mensaje de error y traza son datos crudos y quedan intactos.
+     * En español es identidad.
+     */
+    fun localizeSummary(text: String): String {
+        if (I18n.current != "en") return text
+        return text.lineSequence().mapIndexed { index, line ->
+            when {
+                index == 0 && line.startsWith("Fecha: ") ->
+                    I18n.t("crash.date") + ": " +
+                        line.removePrefix("Fecha: ")
+                index == 1 && line.startsWith("Dónde: ") ->
+                    I18n.t("crash.where") + ": " +
+                        I18n.translateUiText(
+                            line.removePrefix("Dónde: "))
+                else -> line
+            }
+        }.joinToString("\n")
+    }
+
     /** Resumen visible en Ajustes: primeras líneas del último fallo. */
     fun summary(context: Context): String = runCatching {
         val file = File(context.applicationContext.filesDir, FILE_NAME)
         if (!file.isFile) {
-            "Sin fallos registrados en esta instalación."
+            I18n.t("crash.none")
         } else {
-            file.readText().lineSequence().take(14).joinToString("\n")
+            localizeSummary(
+                file.readText().lineSequence().take(14)
+                    .joinToString("\n"))
         }
-    }.getOrDefault("No se pudo leer el registro de fallos.")
+    }.getOrDefault(I18n.t("crash.unreadable"))
 
     /**
      * Instala un manejador que guarda el fallo y delega en el anterior

@@ -3,9 +3,11 @@
 
 Sirve igual en un móvil antiguo con Termux y en un Linux cualquiera:
 detecta capacidades, elige perfil low/medium/high, crea directorios,
-escribe config declarativa sin secretos y el manifiesto del servicio
-de ejemplo, y deja identidad/frase solo si no existían (nunca las
-imprime ni las sobrescribe). Repetirlo no rompe ni duplica nada.
+escribe config declarativa sin secretos y deja identidad/frase solo
+si no existían (nunca las imprime ni las sobrescribe). No crea
+ningún servicio de ejemplo: Notas es el servicio real del catálogo
+y un manifiesto ``notas-ejemplo`` antiguo se conserva en disco pero
+el runtime lo ignora. Repetirlo no rompe ni duplica nada.
 
   python3 tools/bootstrap.py --data-dir ~/drive-data
   python3 tools/bootstrap.py --data-dir ~/drive-data --check
@@ -52,20 +54,6 @@ def bootstrap(root: Path, data_dir: Path, *, profile_override="auto",
                 json.dumps(declarative, ensure_ascii=False, indent=2)
                 + "\n", encoding="utf-8")
             created.append("platform.json")
-        manifest_dir = config.services_dir / "notas"
-        manifest_path = manifest_dir / "service.json"
-        if manifest_path.exists():
-            kept.append("manifiesto notas")
-        else:
-            manifest_dir.mkdir(parents=True, exist_ok=True)
-            manifest_path.write_text(json.dumps({
-                "id": "notas-ejemplo", "name": "Notas (copia editable)",
-                "description": "Copia del ejemplo para editar; el "
-                               "builtin notas sigue disponible.",
-                "command": ["{python}", "{root}/examples/notes_service.py"],
-                "on_demand": True, "idle_stop_seconds": 300,
-            }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            created.append("manifiesto notas-ejemplo")
     else:
         declarative = validate_declarative({"profile": profile_override})
     return {

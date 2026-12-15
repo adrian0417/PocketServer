@@ -1,5 +1,18 @@
 # Changelog
 
+## Sin publicar
+
+- Limpieza de catálogo: el bootstrap ya no crea el duplicado
+  `notas-ejemplo` y un manifiesto antiguo exacto se ignora en el
+  catálogo conservando manifiesto, datos y concesiones; fuera el
+  índice legacy de Música/Documentos/Copias (funciones de NestStore,
+  concesiones conservadas) y la opción relay `future_optional` de la
+  respuesta de acceso remoto (sigue rechazándose con 409).
+- Notas 1.2.0: editar/borrar (`PUT|PATCH|DELETE /notes/{id}`),
+  `updated_at`, ids crecientes sin reutilizar, límites explícitos
+  (413/409) sin truncado silencioso y compatibilidad con el
+  `notes.json` lista y la API antigua GET/POST.
+
 ## 1.33.0 — 2026-12-13 (fase 4 bloque E: fiabilidad/publicación local)
 
 - Estado de fiabilidad con publicación local guiada: licencia Apache-2.0 recomendada pendiente de decisión (no impuesta), sin remoto Git (nada subido), firma release preparada con keystore externo sin secretos en repo, beta hardware variado/no técnicos, checksums.

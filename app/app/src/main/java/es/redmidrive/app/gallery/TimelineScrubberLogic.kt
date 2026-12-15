@@ -355,6 +355,34 @@ object TimelineScrubberLogic {
     }
 
 
+    // ---- Carril propio a la derecha (v1.62.0) ----
+
+    /**
+     * Ancho del carril que la lista reserva al scrubber cuando es
+     * visible: pista, marcas y asa viven dentro y ninguna
+     * miniatura entra. Debe coincidir con el padding derecho que
+     * aplica la galería (Responsive.SCRUBBER_LANE_DP).
+     */
+    const val LANE_WIDTH_DP = 40
+
+    /** Centro de pista/asa medido desde el borde derecho. */
+    const val HANDLE_CENTER_FROM_END_DP = 20f
+
+    /** Semiancho del asa en reposo; crece con la burbuja. */
+    const val HANDLE_HALF_WIDTH_DP = 14f
+
+    /** Escala máxima del asa (BubbleAnim.handleScale a progreso 1). */
+    const val HANDLE_MAX_SCALE = 1.22f
+
+    /**
+     * Borde izquierdo del asa medido desde el borde derecho de la
+     * pantalla. A escala máxima queda dentro del carril, con
+     * separación de las fotos: 20 + 14*1.22 = 37.1 < 40.
+     */
+    fun handleLeftFromEndDp(scale: Float): Float =
+        HANDLE_CENTER_FROM_END_DP +
+            HANDLE_HALF_WIDTH_DP * scale.coerceIn(1f, HANDLE_MAX_SCALE)
+
     // ---- Geometría a casi toda la altura útil (v1.41.0) ----
 
     /**
@@ -409,7 +437,9 @@ object TimelineScrubberLogic {
         return TrackLayout(
             topDp = topDp,
             bottomInsetDp = thumbHalfHeightDp + 10f,
-            touchWidthDp = 64,
+            // Solo el carril captura: el resto del overlay deja
+            // pasar el toque a las fotos (v1.62.0).
+            touchWidthDp = LANE_WIDTH_DP,
             thumbHalfHeightDp = thumbHalfHeightDp
         )
     }

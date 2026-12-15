@@ -69,36 +69,48 @@ class StatusWidget : AppWidgetProvider() {
 }
 
 object ShortcutsC2 {
-    /** Atajos dinámicos (long-press del icono): Buscar/Subir/Copias. */
+    /**
+     * Único mecanismo de atajos (long-press del icono): dinámicos,
+     * localizados vía [I18n] e instalados al abrir la app y al
+     * cambiar el idioma. Los estáticos de res/xml/shortcuts.xml
+     * duplicaban Inicio/Buscar/Subir/Copias y quedan vacíos; el
+     * manifiesto no cambia. «Buscar» abre Inicio y enfoca el
+     * buscador global (MainActivity + ExperienceUi.focusSearch).
+     */
     fun install(context: Context) {
         if (Build.VERSION.SDK_INT < 25) return
         val manager = context.getSystemService(ShortcutManager::class.java)
             ?: return
-        fun shortcut(id: String, label: String, target: String) =
-            ShortcutInfo.Builder(context, id)
-                .setShortLabel(label)
-                .setLongLabel("${es.redmidrive.app.Brand.NAME}: $label")
-                .setIcon(Icon.createWithResource(
-                    context, R.drawable.ic_launcher_foreground))
-                .setIntent(Intent(context, MainActivity::class.java)
-                    .setAction(Intent.ACTION_VIEW)
-                    .putExtra("shortcut", target))
-                .build()
+        fun shortcut(
+            id: String, label: String, target: String, iconRes: Int
+        ) = ShortcutInfo.Builder(context, id)
+            .setShortLabel(label)
+            .setLongLabel("${es.redmidrive.app.Brand.NAME}: $label")
+            .setIcon(Icon.createWithResource(context, iconRes))
+            .setIntent(Intent(context, MainActivity::class.java)
+                .setAction(Intent.ACTION_VIEW)
+                .putExtra("shortcut", target))
+            .build()
         val locale = I18n.resolve(
             Settings.readLanguagePreference(context),
             context.resources.configuration.locales[0]?.language)
         runCatching {
             manager.dynamicShortcuts = listOf(
-                shortcut("inicio",
-                    I18n.t("shortcut.home", locale), "home"),
-                shortcut("buscar",
-                    I18n.t("shortcut.search", locale), "search"),
-                shortcut("subir",
-                    I18n.t("shortcut.upload", locale), "sync"),
-                shortcut("copias",
-                    I18n.t("shortcut.backups", locale), "backups"),
-                shortcut("ajustes",
-                    I18n.t("shortcut.settings", locale), "settings"))
+                shortcut(
+                    "inicio", I18n.t("shortcut.home", locale),
+                    "home", R.drawable.ic_gallery),
+                shortcut(
+                    "buscar", I18n.t("shortcut.search", locale),
+                    "search", R.drawable.ic_search),
+                shortcut(
+                    "subir", I18n.t("shortcut.upload", locale),
+                    "sync", R.drawable.ic_upload),
+                shortcut(
+                    "copias", I18n.t("shortcut.backups", locale),
+                    "backups", R.drawable.ic_backup),
+                shortcut(
+                    "ajustes", I18n.t("shortcut.settings", locale),
+                    "settings", R.drawable.ic_settings))
         }
     }
 }

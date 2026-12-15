@@ -25,10 +25,9 @@ completa quedan denegadas (403) para miembros: sin esto, un token
 ``drive`` vería todo el catálogo de Adrian.
 
 Acceso fuera de casa, límites honestos: sin abrir el router NO hay
-magia. NestStore no tiene relay público (sería un servidor de
-terceros con identidad y cifrado extremo a extremo: queda como
-futuro opcional, no prometido). Las vías reales hoy son una VPN
-propia —Tailscale del usuario o WireGuard propio— donde el túnel
+magia. NestStore no tiene relay público ni lo anuncia como opción.
+Las vías reales son una VPN propia —Tailscale del usuario o
+WireGuard propio— donde el túnel
 cifra el HTTP de la LAN y la identidad sigue siendo el token de
 dispositivo revocable por usuario. Nunca exponer el puerto HTTP a
 internet.
@@ -1092,6 +1091,8 @@ class FamilyService:
                 "SELECT * FROM remote_access_settings WHERE id=1"
             ).fetchone()
         mode = row["mode"] if row else "off"
+        if mode not in ("off", "tailscale", "wireguard"):
+            mode = "off"
         endpoint = row["endpoint_label"] if row else ""
         return {
             "mode": mode,
@@ -1110,15 +1111,10 @@ class FamilyService:
                             "tuyo): el túnel cifra el HTTP LAN. "
                             "NestStore no genera claves ni abre "
                             "puertos."},
-                {"id": "relay", "available": "future_optional",
-                 "summary": "Relay público: NO implementado. "
-                            "Exigiría un servidor de terceros con "
-                            "identidad fuerte y cifrado extremo a "
-                            "extremo; no se promete."},
             ],
             "warnings": [
-                "Sin VPN ni relay no hay acceso fuera de casa sin "
-                "abrir el router: es física de red, no un ajuste.",
+                "Sin VPN no hay acceso fuera de casa sin abrir "
+                "el router: es física de red, no un ajuste.",
                 "Nunca expongas el puerto HTTP de NestStore a "
                 "internet; dentro del túnel VPN va cifrado.",
                 "Cada familiar entra con su token de dispositivo "
@@ -1133,7 +1129,7 @@ class FamilyService:
         mode = str(payload.get("mode") or "off")
         if mode not in REMOTE_MODES:
             raise ValidationError(
-                "mode debe ser off|tailscale|wireguard|relay",
+                "mode debe ser off|tailscale|wireguard",
                 code="invalid_remote_mode")
         if mode == "relay":
             raise ConflictError(

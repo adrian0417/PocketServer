@@ -1,11 +1,13 @@
-# PocketServer Server (NestStore por defecto) 1.28.0 (phase 3, blocks 1-5 + motion + timeline index)
+# PocketServer Server (NestStore by default) 1.35.2
 
 PocketServer turns an old phone (Termux) or a Linux box on your LAN
 into a configurable home server: NestStore by default (Drive/gallery, automatic uploads, backups and
-lightweight on-demand services (Notes, Music, Documents, Sensors,
-Backups), each in its own directory/port with its own token, started
-only when consulted and stopped when idle. No router opening, no
-cloud, no root.
+lightweight on-demand services (Notes, Voice, Assistant, Sensors),
+each in its own directory/port with its own token, started only
+when consulted and stopped when idle. Music, Documents and Backups
+are NestStore features, not separate services. No router opening,
+no cloud, no root. The LAN web UI is complementary, not a full
+equivalent of the Android app.
 
 ## Timeline index (1.28.0, no schema change)
 

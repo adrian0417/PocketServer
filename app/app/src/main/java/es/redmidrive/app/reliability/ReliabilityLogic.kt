@@ -1,5 +1,7 @@
 package es.redmidrive.app.reliability
 
+import es.redmidrive.app.i18n.I18n
+
 /**
  * Bloque 4 fase 3 (v1.36.0): fiabilidad — lógica pura testeable.
  *
@@ -40,8 +42,29 @@ object ReliabilityLogic {
     private fun map(v: Any?): Map<String, Any?> =
         v as? Map<String, Any?> ?: emptyMap()
 
-    /** Resumen legible del estado /api/reliability (sin inventar
-     *  valores: lo que no consta se dice). */
+    private fun modeLabel(raw: Any?): String = I18n.t(
+        when (raw?.toString()?.lowercase()) {
+            "sample" -> "rel.mode.sample"
+            "full" -> "rel.mode.full"
+            else -> "rel.mode.other"
+        })
+
+    private fun statusLabel(raw: Any?): String = I18n.t(
+        when (raw?.toString()?.lowercase()) {
+            "ok", "done", "completed", "success" -> "rel.status.ok"
+            "problems", "failed", "error" -> "rel.status.problems"
+            "running" -> "rel.status.running"
+            else -> "rel.status.other"
+        })
+
+    /**
+     * Resumen legible del estado de fiabilidad, localizado vía
+     * [I18n]: sin bytes crudos, sin estados/modos del servidor y
+     * sin inventar valores (lo que no consta se dice). Los avisos
+     * y recomendaciones del servidor son mensajes conocidos ES:
+     * se traducen al mostrar (translateUiText); un mensaje no
+     * conocido se conserva tal cual, sin mezclar idiomas.
+     */
     fun statusText(d: Map<String, Any?>): String {
         val ext = map(d["external_copy"])
         val integ = map(d["integrity"])
@@ -59,76 +82,121 @@ object ReliabilityLogic {
         return buildString {
             append(
                 if (ext["first_copy_pending"] == true) {
-                    "Primera copia externa aún pendiente, sin " +
-                        "forzar: puedes aplazar el recordatorio. "
+                    I18n.t("rel.first_pending")
                 } else {
-                    "Copia externa confirmada " +
-                        "(${num(ext["confirmed_packages"])} paquetes). "
+                    I18n.t(
+                        "rel.confirmed", I18n.current,
+                        I18n.formatNumber(
+                            num(ext["confirmed_packages"])))
                 })
-            append("Sin respaldar: ${num(ext["unbacked_bytes"])} bytes. ")
+            append(I18n.t(
+                "rel.unbacked", I18n.current,
+                I18n.formatBytes(num(ext["unbacked_bytes"]))))
             if (ext["snoozed_until"] != null) {
-                append("Recordatorio aplazado. ")
+                append(I18n.t("rel.snoozed"))
             }
             append(
                 if (last.isEmpty()) {
-                    "Integridad sin ejecutar todavía. "
+                    I18n.t("rel.integrity_none")
                 } else {
-                    "Integridad ${last["mode"]}: ${last["status"]} " +
-                        "(${num(last["checked_objects"])} objetos). "
+                    I18n.t(
+                        "rel.integrity_last", I18n.current,
+                        modeLabel(last["mode"]),
+                        statusLabel(last["status"]),
+                        I18n.formatNumber(
+                            num(last["checked_objects"])))
                 })
             if (integ["due"] == true) {
-                append("Integridad vencida: se hará una muestra " +
-                    "acotada con batería/temperatura adecuadas. ")
+                append(I18n.t("rel.integrity_due"))
             }
+            val percent = battery["percent"] as? Number
             append(
-                "Batería: " + (battery["percent"]?.let { "$it%" }
-                    ?: "no consta") + ". ")
+                if (percent != null) {
+                    I18n.t(
+                        "rel.battery", I18n.current,
+                        I18n.formatNumber(percent.toLong()))
+                } else {
+                    I18n.t("rel.battery_unknown")
+                })
+            val hottest = thermal["hottest_c"] as? Number
             append(
-                "Temperatura: " + (thermal["hottest_c"]?.let { "$it °C" }
-                    ?: "no consta") + ". ")
-            append("Libre en disco: ${num(storage["disk_free_bytes"])} bytes. ")
+                if (hottest != null) {
+                    I18n.t(
+                        "rel.temp", I18n.current,
+                        I18n.formatDecimal(hottest.toDouble()))
+                } else {
+                    I18n.t("rel.temp_unknown")
+                })
+            append(I18n.t(
+                "rel.free", I18n.current,
+                I18n.formatBytes(num(storage["disk_free_bytes"]))))
             if (alerts.isNotEmpty()) {
-                append("Alertas: " + alerts.joinToString(" · ") {
-                    "${it["level"]}: ${it["message"]}"
-                } + ". ")
+                append(I18n.t(
+                    "rel.alerts", I18n.current,
+                    alerts.joinToString(" · ") { alert ->
+                        val level = I18n.t(
+                            when (alert["level"]?.toString()
+                                ?.lowercase()) {
+                                "warning" -> "rel.level.warning"
+                                "error", "critical" -> "rel.level.error"
+                                else -> "rel.level.info"
+                            })
+                        "$level: " + I18n.translateUiText(
+                            alert["message"]?.toString().orEmpty())
+                    }))
             }
             if (recs.isNotEmpty()) {
-                append(recs.joinToString(" ") { "${it["text"]}" })
+                append(recs.joinToString(" ") {
+                    I18n.translateUiText(
+                        it["text"]?.toString().orEmpty())
+                })
             }
-            // Bloque E (v1.46.0): publicación local sin imponer.
             val pub = map(d["publication"])
             if (pub.isNotEmpty()) {
                 val lic = map(pub["license"])
-                append(" Publicación local: sin remoto Git " +
-                    "(nada subido), licencia " +
-                    "${lic["spdx"] ?: lic["recommended"]} aplicada, " +
-                    "firma release con keystore " +
-                    "externo (sin secretos en el repo) y beta con " +
-                    "hardware variado antes de publicar.")
+                val spdx = (lic["spdx"] ?: lic["recommended"])
+                    ?.toString().orEmpty()
+                if (spdx.isNotBlank()) {
+                    append(I18n.t(
+                        "rel.publication", I18n.current, spdx))
+                }
             }
             append(
                 if (volumes.isEmpty()) {
-                    " Sin volúmenes SD/USB detectados."
+                    I18n.t("rel.volumes_none")
                 } else {
-                    " Expansión detectada: " + volumes.joinToString {
-                        val v = map(it)
-                        "${v["label"]} (libre ${num(v["free_bytes"])} B)"
-                    } + "."
+                    I18n.t(
+                        "rel.volumes", I18n.current,
+                        volumes.joinToString { raw ->
+                            val v = map(raw)
+                            I18n.t(
+                                "rel.volume_free", I18n.current,
+                                v["label"]?.toString().orEmpty(),
+                                I18n.formatBytes(
+                                    num(v["free_bytes"])))
+                        })
                 })
         }
     }
 
-    fun integrityText(d: Map<String, Any?>): String =
-        "Integridad ${d["mode"]}: ${d["status"]} · " +
-            "${num(d["checked_objects"])}/${num(d["referenced_objects"])} " +
-            "objetos · ausentes ${num(d["missing_count"])} · " +
-            "corruptos ${num(d["corrupt_count"])} · BD " +
-            (if (d["db_ok"] == true) "ok" else "con problemas") +
-            ". Solo diagnóstico: nada se ha borrado ni reparado."
+    fun integrityText(d: Map<String, Any?>): String = I18n.t(
+        "rel.integrity_result", I18n.current,
+        modeLabel(d["mode"]),
+        statusLabel(d["status"]),
+        I18n.formatNumber(num(d["checked_objects"])),
+        I18n.formatNumber(num(d["referenced_objects"])),
+        I18n.formatNumber(num(d["missing_count"])),
+        I18n.formatNumber(num(d["corrupt_count"])),
+        I18n.t(
+            if (d["db_ok"] == true) "rel.catalog_ok"
+            else "rel.catalog_bad"))
 
-    fun rehearsalText(d: Map<String, Any?>): String =
-        "Ensayo de restauración (temporal, datos reales intactos): " +
-            "verificado=${d["verified"]} · ${num(d["files"])} archivos · " +
-            "${num(d["objects_verified"])} objetos verificados · " +
-            "se crearían ${num(d["would_create"])}. ${d["next_step"]}"
+    fun rehearsalText(d: Map<String, Any?>): String = I18n.t(
+        "rel.rehearsal", I18n.current,
+        I18n.t(
+            if (d["verified"] == true) "rel.verified_yes"
+            else "rel.verified_no"),
+        I18n.formatNumber(num(d["files"])),
+        I18n.formatNumber(num(d["objects_verified"])),
+        I18n.formatNumber(num(d["would_create"])))
 }

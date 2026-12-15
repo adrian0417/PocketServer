@@ -135,7 +135,8 @@ class FreeSpaceSection(
             )
             card.addView(statusView)
             progressBar = progressBar().apply {
-                contentDescription = "Progreso de liberación de espacio"
+                contentDescription = UiKit.tr(
+                    "Progreso de liberación de espacio")
                 visibility = View.GONE
             }
             card.addView(progressBar)
@@ -429,8 +430,8 @@ class FreeSpaceSection(
                 selectable.all { it.key in selected }
             isEnabled = !busyInternal && selectable.isNotEmpty()
             buttonTintList = ColorStateList.valueOf(theme().primaryText)
-            contentDescription =
-                "Seleccionar carpeta ${group.folderLabel}"
+            contentDescription = UiKit.tr(
+                "Seleccionar carpeta ${group.folderLabel}")
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -512,7 +513,8 @@ class FreeSpaceSection(
                 isEnabled = !protected && !busyInternal
                 buttonTintList =
                     ColorStateList.valueOf(theme().primaryText)
-                contentDescription = "Seleccionar ${candidate.local.name}"
+                contentDescription = UiKit.tr(
+                    "Seleccionar ${candidate.local.name}")
                 setOnCheckedChangeListener { _, checked ->
                     selected = FreeSpaceLogic.toggleCandidate(
                         selected, candidate, protections, nowSec(), checked
@@ -784,13 +786,15 @@ class FreeSpaceSection(
             14f, topMarginDp = 0
         ))
         val ack = CheckBox(activity).apply {
-            text = "Entiendo el resumen y que la copia que queda es la " +
-                "de NestStore" +
-                if (summary.withoutBackupCount > 0) {
-                    ", sin backup externo en parte de la selección"
-                } else {
-                    ""
-                } + "."
+            // CheckBox plano: no traduce al asignar como UiKit.
+            text = UiKit.tr(
+                "Entiendo el resumen y que la copia que queda es la " +
+                    "de NestStore" +
+                    if (summary.withoutBackupCount > 0) {
+                        ", sin backup externo en parte de la selección"
+                    } else {
+                        ""
+                    } + ".")
             textSize = 14f
             setTextColor(theme().onSurface)
             buttonTintList = ColorStateList.valueOf(theme().primaryText)
@@ -1082,8 +1086,8 @@ class FreeSpaceSection(
                 progressBar.isIndeterminate = true
                 progressDetail.text = detail
             }
-            progressBar.contentDescription =
-                "Progreso de liberación de espacio: $detail"
+            progressBar.contentDescription = UiKit.tr(
+                "Progreso de liberación de espacio: $detail")
         }
     }
 

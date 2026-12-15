@@ -218,6 +218,34 @@ class DriveClient(
         return executeJson(get(url)).toMap()
     }
 
+    /**
+     * PUT/PATCH/DELETE JSON a un servicio tras el proxy.
+     * Coordinación Notas (API confirmada por el servidor):
+     * editar = PUT /svc/notas/notes/{id} {"text": …} (con PATCH
+     * como alternativa si PUT no existe) y borrar =
+     * DELETE /svc/notas/notes/{id}. Sin truncar el texto en la
+     * app: si el servidor impone un límite, su error se muestra
+     * y el borrador se conserva.
+     */
+    fun serviceInvokeMethodMap(
+        method: String, serviceId: String, path: String,
+        payload: Map<String, Any?>? = null
+    ): Map<String, Any?> {
+        require(method in setOf("PUT", "PATCH", "DELETE")) {
+            "método de servicio no válido"
+        }
+        val clean = path.trim('/')
+        val url = baseUrl.trimEnd('/') + "/svc/" + serviceId +
+            if (clean.isEmpty()) "" else "/$clean"
+        val builder = Request.Builder().url(url).authorized()
+        val request = when (method) {
+            "PUT" -> builder.put(jsonBody(payload ?: emptyMap()))
+            "PATCH" -> builder.patch(jsonBody(payload ?: emptyMap()))
+            else -> builder.delete()
+        }.build()
+        return executeJson(request).toMap()
+    }
+
     fun stats(): Stats {
         val json = executeJson(
             Request.Builder().url("$baseUrl/api/stats").get().authorized().build()

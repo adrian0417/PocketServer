@@ -46,6 +46,9 @@ import es.redmidrive.app.UiKit.translatedLabel
 import java.io.File
 import java.security.DigestOutputStream
 import java.security.MessageDigest
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.concurrent.thread
 import es.redmidrive.app.albums.AlbumEditorUi
 import es.redmidrive.app.cleanup.CleanupData
@@ -74,10 +77,14 @@ import es.redmidrive.app.gallery.ImageLoader
 import es.redmidrive.app.gallery.SelectionAction
 import es.redmidrive.app.gallery.SelectionLogic
 import es.redmidrive.app.gallery.SelectionState
+import es.redmidrive.app.gallery.SelectionDownloadLogic
+import es.redmidrive.app.gallery.DragSelectionLogic
 import es.redmidrive.app.gallery.TimelineLogic
 import es.redmidrive.app.gallery.GalleryBackNavigation
 import es.redmidrive.app.gallery.TimelineScrubberLogic
 import es.redmidrive.app.gallery.TimelineScrubberView
+import es.redmidrive.app.gallery.PhotoViewerLogic
+import es.redmidrive.app.gallery.ZoomableImageView
 import es.redmidrive.app.offline.OfflineCache
 import es.redmidrive.app.settings.Settings
 import es.redmidrive.app.sharing.ShareLogic
@@ -107,7 +114,11 @@ class GalleryScreen(
      * Chrome inmersivo: fracción oculta 0..1. MainActivity mueve la
      * franja de subida con la misma fracción, sin cambiar alturas.
      */
-    private val onChromeHiddenFractionChanged: (Float) -> Unit = {}
+    private val onChromeHiddenFractionChanged: (Float) -> Unit = {},
+    /** Sincronización vive dentro del tab NestStore (v1.55.0). */
+    private val onSyncClick: () -> Unit = {},
+    /** Copias también vive dentro de NestStore, sin tab propio. */
+    private val onBackupsClick: () -> Unit = {}
 ) {
     // Raíz que observa (sin consumir) DOWN/UP de todo gesto: la
     // celda hija consume el toque y el listener de la lista puede
@@ -120,9 +131,33 @@ class GalleryScreen(
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
                     gestureGuard = GalleryGestureGuard.onDown(gestureGuard)
+                    if (dragSelection == null &&
+                        ::galleryList.isInitialized) {
+                        galleryList.longPressActive = false
+                        galleryList.parent
+                            ?.requestDisallowInterceptTouchEvent(false)
+                    }
+                    dragPointerId = event.getPointerId(0)
+                    dragLastRootX = event.x
+                    dragLastRootY = event.y
                     traceGesture("down")
                 }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    // Drag-select: la raíz observa sin consumir; la
+                    // celda conserva el toque y la lista no intercepta.
+                    val pointerIndex =
+                        event.findPointerIndex(dragPointerId)
+                    if (dragSelection != null && pointerIndex >= 0) {
+                        dragLastRootX = event.getX(pointerIndex)
+                        dragLastRootY = event.getY(pointerIndex)
+                        updateDragSelectionAt(
+                            dragLastRootX, dragLastRootY)
+                                }
+                }
                 android.view.MotionEvent.ACTION_POINTER_DOWN -> {
+                    // Segundo dedo: termina el arrastre conservando
+                    // lo seleccionado; manda la pinza de densidad.
+                    endDragSelection()
                     gestureGuard =
                         GalleryGestureGuard.onPointerDown(gestureGuard)
                     traceGesture("pointer-down")
@@ -134,6 +169,7 @@ class GalleryScreen(
                             android.view.MotionEvent.ACTION_UP
                         ) "up" else "cancel"
                     )
+                    endDragSelection()
                     gestureGuard =
                         GalleryGestureGuard.onUpOrCancel(gestureGuard)
                     if (::galleryList.isInitialized) {
@@ -156,8 +192,16 @@ class GalleryScreen(
     // sobre la lista, encima de la navegación, sin reservar espacio
     // en el layout ni desplazar las fotos al aparecer.
     private lateinit var selectionBar: LinearLayout
+    private var selectionCountView: TextView? = null
+    private var selectionBarSignature: String? = null
     /** Scrubber cronológico + cabecera pegajosa mes/año (v1.39.0). */
     private lateinit var timelineScrubber: TimelineScrubberView
+    /**
+     * Carril derecho reservado al scrubber (v1.62.0): solo cuando
+     * el asa es visible la lista estrecha su padding derecho y las
+     * columnas se recalculan sin ese ancho.
+     */
+    private var scrubberLaneReserved = false
     private lateinit var timelineStickyHeader: TextView
     private var timelineAnchors: List<TimelineScrubberLogic.Anchor> =
         emptyList()
@@ -232,6 +276,9 @@ class GalleryScreen(
     private lateinit var chromeContainer: LinearLayout
     private var chromeState = GalleryChromeLogic.State()
     private var chromeAnimator: android.animation.ValueAnimator? = null
+    /** Chrome previo a entrar en selección, para restaurarlo al salir. */
+    private var chromeBeforeSelection: GalleryChromeLogic.State? = null
+    private var chromeHeightBeforeSelectionDp = 0f
     /** Alto medido del chrome; solo cambia al recomponer, no al scroll. */
     private var chromeHeightPx = 0
     private var lastScrollFirst = 0
@@ -305,6 +352,43 @@ class GalleryScreen(
     private var albumsCache: List<Album> = emptyList()
     private val selection = SelectionState()
     private var selectionBusy = false
+    @Volatile private var selectionDownloadCancelled = false
+    // Drag-select en curso (pulsación larga + recorrer sin soltar).
+    private var dragSelection: DragSelectionLogic.Session? = null
+    private var dragPointerId = MotionEvent.INVALID_POINTER_ID
+    private var dragLastRootX = 0f
+    private var dragLastRootY = 0f
+    private var suppressFileTapUntilMs = 0L
+    private var dragAutoScrollVelocity = 0f
+    private var dragAutoScrollLastMs = 0L
+    private val dragAutoScrollRunnable = object : Runnable {
+        override fun run() {
+            if (dragSelection == null ||
+                !::galleryList.isInitialized) {
+                dragAutoScrollVelocity = 0f
+                return
+            }
+            val now = android.os.SystemClock.uptimeMillis()
+            val dt = if (dragAutoScrollLastMs == 0L) 16L
+                else now - dragAutoScrollLastMs
+            dragAutoScrollLastMs = now
+            val target = dragAutoScrollPx().toFloat()
+            dragAutoScrollVelocity = DragSelectionLogic.rampVelocity(
+                dragAutoScrollVelocity, target, dt)
+            val dy = dragAutoScrollVelocity.toInt()
+            if (dy != 0) {
+                galleryList.scrollListBy(dy)
+                galleryList.post {
+                    if (dragSelection != null) {
+                        updateDragSelectionAt(
+                            dragLastRootX, dragLastRootY)
+                    }
+                }
+            }
+            // Frame pacing del sistema, sin timer fijo que acumule.
+            galleryList.postOnAnimation(this)
+        }
+    }
     /** Id cuyo detalle ya se recargó del servidor (álbumes/fechas). */
     private var detailLoadedForId: String? = null
     private var detailFetchForId: String? = null
@@ -327,6 +411,19 @@ class GalleryScreen(
     private var motionTarget: Pair<String, Pair<String, Map<String, String>>>? = null
     private var motionUriForId: String? = null
     private var pdfScreen: PdfViewerScreen? = null
+    // Visor de foto entera (v1.63.0): overlay negro sobre el detalle.
+    private var viewerOverlay: FrameLayout? = null
+    private var viewerImage: ZoomableImageView? = null
+    private var viewerVideo: VideoView? = null
+    private var viewerTitle: TextView? = null
+    private var viewerControls: LinearLayout? = null
+    private var viewerFiles: List<DriveFile> = emptyList()
+    private var viewerIndex: Int = 0
+    private var viewerMotionPlaying = false
+    private var suppressViewerOpenUntilMs = 0L
+    private val viewerHideControls = Runnable {
+        viewerControls?.visibility = View.GONE
+    }
 
     init {
         // detailContainer y uploadFab son propiedades inicializadas antes
@@ -625,8 +722,10 @@ class GalleryScreen(
             )
         }
         headerRow.addView(headerView)
-        headerRow.addView(activity.chip("↻", false) { refresh() }.apply {
-            contentDescription = UiKit.tr("Actualizar galería")
+        headerRow.addView(activity.chip("☰", false) {
+            promptNestStoreMenu()
+        }.apply {
+            contentDescription = UiKit.tr("Menú de NestStore")
             minWidth = activity.dp(48)
             minimumWidth = activity.dp(48)
             layoutParams = LinearLayout.LayoutParams(
@@ -645,6 +744,8 @@ class GalleryScreen(
         }
         headerRow.addView(headerUploadButton)
         chromeContainer.addView(headerRow)
+        // Sync y Copias viven en el menú ☰ de la cabecera: la
+        // galería queda compacta sin dos botones grandes.
 
         searchField = activity.input("Buscar por nombre o carpeta").apply {
             setCompoundDrawablesWithIntrinsicBounds(
@@ -850,7 +951,8 @@ class GalleryScreen(
                         state == AbsListView.OnScrollListener
                             .SCROLL_STATE_IDLE
                     traceGesture("scroll-state-$state")
-                    if (scrollIdle) settleChrome()
+                    // Sin snap al parar: el chrome parcial queda
+                    // donde lo dejó el dedo o la inercia.
                 }
                 override fun onScroll(
                     view: AbsListView?, first: Int, visible: Int, total: Int
@@ -961,10 +1063,13 @@ class GalleryScreen(
         listContainer.addView(retryButton)
         listContainer.addView(bulkBar)
         listContainer.addView(selectionBar)
+        // Las zonas de drag-select son invisibles: no hay overlays
+        // ni textos sobre las fotos; solo límites de auto-scroll.
         // Scrubber de cronología: overlay derecho ancho para la
         // burbuja y de alto completo (v1.41.0); el recorrido
         // interno se ajusta al chrome visible sin tocar layout.
-        // Solo el asa captura el toque.
+        // Solo el asa captura el toque, dentro de su carril
+        // reservado a la derecha de las fotos (v1.62.0).
         timelineScrubber = TimelineScrubberView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(
                 activity.dp(220), ViewGroup.LayoutParams.MATCH_PARENT,
@@ -981,10 +1086,15 @@ class GalleryScreen(
                 } else {
                     gestureGuard =
                         GalleryGestureGuard.onUpOrCancel(gestureGuard)
-                    settleChrome()
                 }
+                // Tocar el scrubber también retira la interfaz
+                // (v1.64.0); al soltar no vuelve de golpe.
+                syncScrubberChrome(dragging)
+                // Al soltar el recorrido crece al hueco del chrome
+                // ya retirado; durante el arrastre queda congelado.
+                if (!dragging) syncTimelineScrubberLayout()
                 // Scrubbing retira el FAB; al soltar vuelve según
-                // haya asentado el chrome.
+                // la fracción parcial estable del chrome.
                 syncUploadFab(animated = true)
             }
         }
@@ -1258,24 +1368,41 @@ class GalleryScreen(
             chromeContainer.setPadding(
                 pad, activity.dp(4), pad, activity.dp(8))
         }
-        val columns = Responsive.galleryColumns(window, density)
+        val previousColumns = fileColumns
+        val columns = Responsive.galleryColumns(
+            window, density, scrubberLaneReserved)
         fileColumns = columns
         folderColumns = FolderTree.cardColumns(
             window.widthDp, window.fontScale
         )
         // Padding fijo de la lista overlay: lados, hueco del chrome
         // en reposo y respiro inferior para FAB/selección/franja.
-        // No cambia durante el scroll ni al ocultar el chrome.
+        // No cambia durante el scroll ni al ocultar el chrome. A la
+        // derecha, con el scrubber visible, manda su carril propio
+        // para que el asa no invada las fotos (v1.62.0).
         galleryList.setPadding(
-            pad, galleryList.paddingTop, pad,
+            pad, galleryList.paddingTop,
+            activity.dp(Responsive.galleryRightPaddingDp(
+                window, scrubberLaneReserved)),
             galleryList.paddingBottom
         )
+        // La scrollbar del sistema compartiría borde con el asa:
+        // con carril reservado manda el scrubber.
+        galleryList.isVerticalScrollBarEnabled = !scrubberLaneReserved
         syncListBottomPadding()
         syncListTopPadding()
         syncOverlayMargins()
-        val cellWidth = Responsive.galleryCellWidthDp(window, columns)
+        val cellWidth = Responsive.galleryCellWidthDp(
+            window, columns, scrubberLaneReserved)
         // Celda solo imagen cuadrada en las tres densidades.
         adapter.setCellMetrics(cellWidth, cellWidth)
+        // El carril del scrubber puede cambiar el nº de columnas
+        // sin que cambie la ventana: recomponer filas una vez.
+        if (!changed && columns != previousColumns &&
+            ::galleryListAdapter.isInitialized
+        ) {
+            galleryListAdapter.refresh()
+        }
         val useFab = Responsive.useUploadFab(window)
         headerUploadButton.visibility = if (useFab) View.GONE else View.VISIBLE
         syncUploadFab(animated = false)
@@ -1461,6 +1588,53 @@ class GalleryScreen(
     }
 
 
+    /**
+     * Menú ☰ de NestStore: Sync y Copias salen de la cabecera
+     * para compactar la galería; Actualizar sigue accesible.
+     */
+    private fun promptNestStoreMenu() {
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(
+                activity.dp(16), activity.dp(4),
+                activity.dp(16), activity.dp(8))
+        }
+        lateinit var dialog: AlertDialog
+        fun menuRow(
+            label: String, icon: Int, description: String,
+            action: () -> Unit
+        ) {
+            content.addView(activity.secondaryButton(label, icon) {
+                dialog.dismiss()
+                action()
+            }.apply {
+                contentDescription = UiKit.tr(description)
+                gravity = android.view.Gravity.CENTER_VERTICAL or
+                    android.view.Gravity.START
+            })
+        }
+        menuRow(
+            "Sincronización", R.drawable.ic_sync,
+            "Abrir sincronización de NestStore") { onSyncClick() }
+        menuRow(
+            "Copias", R.drawable.ic_backup,
+            "Abrir copias de NestStore") { onBackupsClick() }
+        menuRow(
+            "Actualizar", R.drawable.ic_refresh,
+            "Actualizar galería") { refresh() }
+        dialog = AlertDialog.Builder(activity)
+            .setTitle("NestStore")
+            .setView(content)
+            .setNegativeButton("Cancelar", null)
+            .create()
+        if (!activity.isFinishing && !activity.isDestroyed) {
+            runCatching { dialog.showTranslated() }
+                .onFailure {
+                    CrashLog.record(activity, "menú NestStore", it)
+                }
+        }
+    }
+
     /** Selector Pequeña/Mediana/Grande; persiste y recompone. */
     private fun promptDensity() {
         val labels = GalleryDensity.entries.map { it.label }
@@ -1499,6 +1673,7 @@ class GalleryScreen(
         val accessibility = activity.getSystemService(
             android.content.Context.ACCESSIBILITY_SERVICE)
             as? android.view.accessibility.AccessibilityManager
+        if (selection.active || dragSelection != null) return false
         return GalleryChromeLogic.forceVisible(
             searchFocused = ::searchField.isInitialized &&
                 searchField.hasFocus(),
@@ -1523,58 +1698,140 @@ class GalleryScreen(
         val atTop = first == 0 && top >= galleryList.paddingTop - 1
         fabAtTop = atTop
         val densityPx = activity.resources.displayMetrics.density
-        val rowHeightDp =
-            ((galleryList.getChildAt(0)?.height ?: 0) / densityPx).toInt()
-        val deltaDp = GalleryChromeLogic.scrollDeltaDp(
+        val deltaDp = GalleryChromeLogic.scrollDeltaDpExact(
             previousFirst = lastScrollFirst,
-            previousTopDp = (lastScrollTopPx / densityPx).toInt(),
+            previousTopPx = lastScrollTopPx,
             first = first,
-            topDp = (top / densityPx).toInt(),
-            rowHeightDp = rowHeightDp
+            topPx = top,
+            rowHeightPx = galleryList.getChildAt(0)?.height ?: 0,
+            density = densityPx
         )
         lastScrollFirst = first
         lastScrollTopPx = top
-        if (deltaDp == 0 && !atTop) return
-        // Un delta nuevo interrumpe el settle: se sigue desde el
-        // offset actual, sin salto.
+        // En selección el chrome permanece oculto aunque se suba
+        // hasta arriba; al salir se restaura el estado previo.
+        if (selection.active || dragSelection != null) {
+            syncSelectionChrome()
+            return
+        }
+        // Durante el scrubbing manda la animación de ocultación:
+        // los saltos de sección no la cancelan ni resucitan el
+        // chrome (ni siquiera al llegar arriba; eso se resuelve
+        // animado al soltar). El delta ya quedó registrado arriba,
+        // así el primer scroll tras soltar parte de aquí.
+        if (fabScrubbing) return
+        if (deltaDp == 0f && !atTop) return
+        // Un delta nuevo interrumpe cualquier animación explícita:
+        // se sigue desde el offset actual, sin salto.
         chromeAnimator?.cancel()
         chromeAnimator = null
         chromeState = GalleryChromeLogic.onScroll(
-            chromeState, deltaDp.toFloat(), chromeHeightDp(), atTop,
+            chromeState, deltaDp, chromeHeightDp(), atTop,
             frozen = gestureGuard.freezeChrome,
             forceVisible = chromeForceVisible()
         )
         traceGesture(
-            "scroll d=$deltaDp ${chromeState.phase} " +
+            "scroll d=${deltaDp.toInt()} ${chromeState.phase} " +
                 "off=${chromeState.offsetDp.toInt()}"
         )
-        applyChromeOffset()
-    }
-
-    /** Al parar el scroll, completa hacia el extremo con histéresis. */
-    private fun settleChrome() {
-        if (!::chromeContainer.isInitialized) return
-        val heightDp = chromeHeightDp()
-        if (heightDp <= 0f) return
-        val target = GalleryChromeLogic.settle(chromeState, heightDp)
-        if (target.offsetDp == chromeState.offsetDp) {
-            chromeState = target
-            applyChromeOffset()
-            return
-        }
-        animateChromeTo(target)
+        // Scroll del dedo: padding fijo, velocidad 1:1 sin doble
+        // desplazamiento. Solo la vuelta instantánea arriba
+        // resincroniza el padding con el chrome visible.
+        applyChromeOffset(
+            syncTopPadding = atTop || chromeForceVisible())
     }
 
     /** Muestra el chrome (volver a la pestaña, rotar, detalle). */
     fun showChrome() {
+        if (selection.active || dragSelection != null) {
+            // Rotar/volver en selección no resucita el chrome; al
+            // salir se restaurará visible.
+            chromeBeforeSelection = GalleryChromeLogic.State()
+            chromeHeightBeforeSelectionDp = chromeHeightDp()
+            syncSelectionChrome()
+            return
+        }
         chromeAnimator?.cancel()
         chromeAnimator = null
         chromeState = GalleryChromeLogic.State()
-        if (::chromeContainer.isInitialized) applyChromeOffset()
+        if (::chromeContainer.isInitialized) {
+            applyChromeOffset(syncTopPadding = true)
+        }
     }
 
     /**
-     * Animación de settle interrumpible: solo interpola el offset
+     * Modo selección: misma interfaz oculta que al bajar por las
+     * fotos (cabecera, Sync/Copias, buscador, chips, scaffolds y
+     * resúmenes viven en el chrome overlay). Al salir se restaura
+     * la fracción previa con la misma animación, sin saltos.
+     */
+    private fun syncSelectionChrome() {
+        if (!::chromeContainer.isInitialized) return
+        val inSelection = selection.active || dragSelection != null
+        if (inSelection) {
+            if (chromeBeforeSelection == null) {
+                chromeBeforeSelection = chromeState
+                chromeHeightBeforeSelectionDp = chromeHeightDp()
+                if (::searchField.isInitialized &&
+                    searchField.hasFocus()) {
+                    searchField.clearFocus()
+                }
+            }
+            val target = GalleryChromeLogic.selectionHidden(
+                chromeHeightDp())
+            if (chromeState != target) animateChromeTo(target)
+        } else {
+            val previous = chromeBeforeSelection ?: return
+            chromeBeforeSelection = null
+            val target = GalleryChromeLogic.restoredAfterSelection(
+                previous, chromeHeightBeforeSelectionDp,
+                chromeHeightDp())
+            chromeHeightBeforeSelectionDp = 0f
+            if (chromeState != target) animateChromeTo(target)
+        }
+    }
+
+    /**
+     * Scrubber cronológico (v1.64.0): tocarlo/arrastrarlo retira
+     * el chrome animado, sin snap ni hueco (el contenido sigue a
+     * su borde vía syncTopPadding), dejando galería, carril y
+     * burbuja. Al soltar no reaparece de golpe: queda oculto o
+     * parcial y el scroll posterior lo mueve proporcionalmente;
+     * solo arriba del todo vuelve, también animado. En selección
+     * manda syncSelectionChrome y no se toca el estado previo.
+     */
+    private fun syncScrubberChrome(dragging: Boolean) {
+        if (!::chromeContainer.isInitialized) return
+        if (selection.active || dragSelection != null) {
+            syncSelectionChrome()
+            return
+        }
+        if (dragging) {
+            if (::searchField.isInitialized &&
+                searchField.hasFocus()) {
+                searchField.clearFocus()
+            }
+            val target = GalleryChromeLogic.scrubberHidden(
+                chromeHeightDp(),
+                forceVisible = chromeForceVisible()
+            ) ?: return
+            if (chromeState != target) animateChromeTo(target)
+        } else {
+            val target = GalleryChromeLogic.afterScrubberRelease(
+                chromeState, chromeHeightDp(),
+                atTop = fabAtTop,
+                forceVisible = chromeForceVisible()
+            )
+            // Solo se anima la vuelta arriba/forzado; si no, la
+            // ocultación en curso termina sola o el scroll manda.
+            if (target.offsetDp == 0f && chromeState != target) {
+                animateChromeTo(target)
+            }
+        }
+    }
+
+    /**
+     * Animación explícita interrumpible: solo interpola el offset
      * (translationY/alpha). Si llega scroll, onGalleryScroll la
      * cancela y continúa desde el offset alcanzado.
      */
@@ -1584,7 +1841,7 @@ class GalleryScreen(
         val duration = GalleryChromeLogic.animationMs(reduceMotion())
         if (duration == 0L || heightDp <= 0f) {
             chromeState = target
-            applyChromeOffset()
+            applyChromeOffset(syncTopPadding = true)
             return
         }
         val startOffset = chromeState.offsetDp
@@ -1599,7 +1856,9 @@ class GalleryScreen(
                         chromeState, animator.animatedValue as Float,
                         heightDp, hide
                     )
-                    applyChromeOffset()
+                    // El contenido sigue al borde del chrome: sin
+                    // hueco heredado al ocultarlo sin scroll.
+                    applyChromeOffset(syncTopPadding = true)
                 }
                 addListener(object : android.animation
                     .AnimatorListenerAdapter() {
@@ -1610,7 +1869,7 @@ class GalleryScreen(
                         if (chromeAnimator === this@apply) {
                             chromeState = target
                             chromeAnimator = null
-                            applyChromeOffset()
+                            applyChromeOffset(syncTopPadding = true)
                         }
                     }
                 })
@@ -1623,7 +1882,7 @@ class GalleryScreen(
      * MainActivity con la fracción oculta para la franja de subida.
      * Nunca cambia layoutParams ni pide layout.
      */
-    private fun applyChromeOffset() {
+    private fun applyChromeOffset(syncTopPadding: Boolean = false) {
         if (!::chromeContainer.isInitialized) return
         val densityPx = activity.resources.displayMetrics.density
         val fraction = chromeState.hiddenFraction(chromeHeightDp())
@@ -1638,9 +1897,16 @@ class GalleryScreen(
         } else {
             View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         }
+        if (syncTopPadding) syncListTopPadding()
         onChromeHiddenFractionChanged(fraction)
+        // La barra de selección baja con la franja de subida que
+        // se retira, hasta quedar justo por encima de los tabs.
+        if (::selectionBar.isInitialized &&
+            selectionBar.visibility == View.VISIBLE) {
+            syncOverlayMargins()
+        }
         syncTimelineSticky(fraction)
-        // El FAB acompaña al chrome 1:1 durante scroll y settle.
+        // El FAB acompaña al chrome 1:1 durante el scroll.
         syncUploadFab(animated = false)
     }
 
@@ -1658,7 +1924,7 @@ class GalleryScreen(
             activity.responsiveWindow())
         val baseVisible = useFab &&
             detailContainer.visibility != View.VISIBLE &&
-            !selection.active
+            !selection.active && dragSelection == null
         if (!baseVisible) {
             fabAnimator?.cancel()
             fabAnimator = null
@@ -1856,6 +2122,17 @@ class GalleryScreen(
     }
 
     /**
+     * Reserva o libera el carril derecho del scrubber (v1.62.0).
+     * Solo cambia al aparecer/desaparecer el asa, nunca durante el
+     * scroll: reaplica padding y columnas sin tocar el chrome.
+     */
+    private fun syncScrubberLane(visible: Boolean) {
+        if (scrubberLaneReserved == visible) return
+        scrubberLaneReserved = visible
+        applyResponsive()
+    }
+
+    /**
      * Recompone anclas del scrubber: desde el índice completo si
      * está (todo el rango, también lo no cargado) o desde las
      * secciones cargadas. Densidad/lista/pinza cambian columnas y
@@ -1870,6 +2147,7 @@ class GalleryScreen(
             timelineTotalRows = 0
             timelineScrubber.visibility = View.GONE
             timelineScrubber.loading = false
+            syncScrubberLane(false)
             if (::timelineStickyHeader.isInitialized) {
                 timelineStickyHeader.visibility = View.GONE
             }
@@ -1920,6 +2198,7 @@ class GalleryScreen(
         timelineScrubber.reduceMotion = reduceMotion()
         timelineScrubber.visibility =
             if (timelineAnchors.size >= 2) View.VISIBLE else View.GONE
+        syncScrubberLane(timelineAnchors.size >= 2)
         syncTimelineScrubberPosition(
             if (::galleryList.isInitialized) {
                 galleryList.firstVisiblePosition
@@ -2002,6 +2281,11 @@ class GalleryScreen(
             chromeState.hiddenFraction(chromeHeightDp())
     ) {
         if (!::timelineScrubber.isInitialized) return
+        // Mientras el dedo arrastra el scrubber el recorrido no se
+        // mueve aunque el chrome se retire (v1.64.0): si el borde
+        // superior subiera bajo el dedo, la fracción saltaría de
+        // sección sin moverlo. Crece al soltar.
+        if (fabScrubbing) return
         val densityPx = activity.resources.displayMetrics.density
         val stickyHeightDp = if (
             ::timelineStickyHeader.isInitialized &&
@@ -2229,27 +2513,105 @@ class GalleryScreen(
     }
 
     /**
-     * Padding superior fijo de la lista = alto del chrome en reposo.
-     * Solo se actualiza al recomponer el chrome (scaffold, rotación,
-     * fuente), nunca durante el scroll ni al ocultarlo.
+     * Padding superior = chrome visible + respiro. Durante el
+     * scroll del dedo no se toca (velocidad 1:1, sin feedback);
+     * al animar el chrome (selección/restaurar) se
+     * sincroniza para que el contenido siga a su borde y no
+     * quede el hueco heredado de la captura v1.57.0.
      */
     private fun syncListTopPadding() {
         if (!::galleryList.isInitialized || chromeHeightPx <= 0) return
-        // Solo en reposo arriba: expandir un scaffold a mitad de
-        // scroll no debe desplazar las fotos bajo el dedo; el
-        // overlay expandido tapa temporalmente y el padding se
-        // ajusta al volver arriba.
-        val atTop = galleryList.firstVisiblePosition == 0 &&
-            (galleryList.getChildAt(0)?.top ?: galleryList.paddingTop) >=
-            galleryList.paddingTop - 1
-        if (!atTop && galleryList.paddingTop != activity.dp(280)) return
-        val top = chromeHeightPx + activity.dp(8)
+        val visibleChromePx = (chromeHeightPx +
+            chromeContainer.translationY).toInt().coerceAtLeast(0)
+        val top = DragSelectionLogic.topPaddingPx(
+            visibleChromePx, activity.dp(8))
         if (galleryList.paddingTop != top) {
             galleryList.setPadding(
                 galleryList.paddingLeft, top,
                 galleryList.paddingRight, galleryList.paddingBottom
             )
         }
+    }
+
+    /** Margen inferior de la barra de selección sobre los tabs. */
+    private fun selectionBarBottomMarginPx(): Int =
+        if (selection.active || dragSelection != null) {
+            val fraction = chromeState.hiddenFraction(
+                chromeHeightDp())
+            activity.dp(8) +
+                (uploadStripReservePx * (1f - fraction)).toInt()
+        } else {
+            activity.dp(12) + uploadStripReservePx
+        }
+
+    /**
+     * Viewport útil del drag-select: bajo el borde superior y
+     * sobre tabs/franja. Marca el inicio de cada zona invisible;
+     * la zona se extiende desde ahí hasta el borde físico útil
+     * de la pantalla (ver [dragEdgeGeometryPx]).
+     */
+    private fun dragViewportBoundsPx(): Pair<Float, Float> {
+        val top = activity.dp(8).toFloat()
+        if (!::galleryList.isInitialized) return top to top
+        val selectionHeight = if (
+            ::selectionBar.isInitialized &&
+            selectionBar.visibility == View.VISIBLE
+        ) {
+            selectionBar.height.takeIf { it > 0 }
+                ?: activity.dp(120)
+        } else {
+            0
+        }
+        val bottom = galleryList.height -
+            selectionBarBottomMarginPx() - selectionHeight -
+            activity.dp(8)
+        return top to bottom.toFloat()
+            .coerceAtLeast(top + activity.dp(64))
+    }
+
+    /**
+     * Geometría de zonas invisibles extendidas a pantalla
+     * completa, en coordenadas de la lista: arriba hasta el
+     * borde superior bajo la status bar/inset seguro y abajo
+     * hasta el fondo físico útil, incluyendo el área sobre los
+     * tabs y la barra de selección (oculta durante el arrastre).
+     * Solo se usa durante el drag-select: no captura toques
+     * normales ni bloquea tabs, scrubber o scroll al soltar.
+     */
+    private fun dragEdgeGeometryPx():
+        DragSelectionLogic.EdgeGeometry {
+        val (viewportTop, viewportBottom) = dragViewportBoundsPx()
+        val baseEdge = activity.dp(
+            DragSelectionLogic.EDGE_ZONE_DP).toFloat()
+        if (!::galleryList.isInitialized) {
+            return DragSelectionLogic.edgeGeometry(
+                viewportTop, viewportBottom,
+                viewportTop, viewportBottom, baseEdge)
+        }
+        // Marco visible de la ventana en coordenadas de pantalla:
+        // su techo queda bajo la status bar y su fondo es el
+        // fondo físico útil (sobre el inset de navegación).
+        val frame = android.graphics.Rect()
+        root.getWindowVisibleDisplayFrame(frame)
+        val listOnScreen = IntArray(2)
+        galleryList.getLocationOnScreen(listOnScreen)
+        val physicalTop = if (frame.height() > 0) {
+            (frame.top - listOnScreen[1]).toFloat()
+        } else {
+            viewportTop
+        }
+        val physicalBottom = if (frame.height() > 0) {
+            (frame.bottom - listOnScreen[1]).toFloat()
+        } else {
+            viewportBottom
+        }
+        return DragSelectionLogic.edgeGeometry(
+            viewportTopPx = viewportTop,
+            viewportBottomPx = viewportBottom,
+            physicalTopPx = physicalTop,
+            physicalBottomPx = physicalBottom,
+            baseEdgePx = baseEdge
+        )
     }
 
     /**
@@ -2263,11 +2625,15 @@ class GalleryScreen(
         val pad = activity.dp(Responsive.screenPaddingDp(window))
         val bottom = activity.dp(12) + uploadStripReservePx
         if (::selectionBar.isInitialized) {
+            // En selección el chrome está oculto y la franja de
+            // subida retirada: la barra queda justo sobre los tabs
+            // (8 dp), descendiendo con la fracción oculta.
+            val selectionBottom = selectionBarBottomMarginPx()
             (selectionBar.layoutParams as? FrameLayout.LayoutParams)
                 ?.let { params ->
                     params.leftMargin = pad
                     params.rightMargin = pad
-                    params.bottomMargin = bottom
+                    params.bottomMargin = selectionBottom
                     selectionBar.layoutParams = params
                 }
         }
@@ -2326,6 +2692,10 @@ class GalleryScreen(
     fun setUploadStripReservePx(px: Int) {
         if (uploadStripReservePx == px) return
         uploadStripReservePx = px
+        // El detalle también reserva la franja: su última acción
+        // debe poder salir de debajo del overlay de subida.
+        detailContainer.setPadding(0, 0, 0, px)
+        detailContainer.clipToPadding = false
         syncListBottomPadding()
         syncOverlayMargins()
     }
@@ -3313,8 +3683,10 @@ class GalleryScreen(
                 ?.takeIf { it.childCount == fileColumns }
                 ?: LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, spacing, 0, 0)
                 }
+            // Gutter vertical fino y consistente, también al
+            // reciclar la fila (v1.62.0).
+            container.setPadding(0, spacing, 0, 0)
             // Celdas recicladas por posición dentro de la fila; las
             // sobrantes quedan invisibles conservando el ancho. En
             // cronología indexada `start` es offset global y la
@@ -3413,9 +3785,9 @@ class GalleryScreen(
             textSize = 20f
             gravity = android.view.Gravity.CENTER
             setTextColor(theme.muted)
-            background = activity.rounded(
-                theme.surfaceVariant, UiKit.Tokens.RADIUS_CARD)
-            minimumHeight = activity.dp(adapter.thumbHeightDp + 6)
+            // Mismo rectángulo que la foto: sin tarjeta redondeada.
+            setBackgroundColor(theme.surfaceVariant)
+            minimumHeight = activity.dp(adapter.thumbHeightDp)
         }
         cell.visibility = View.VISIBLE
         cell.isClickable = false
@@ -3423,7 +3795,7 @@ class GalleryScreen(
         cell.setOnClickListener(null)
         cell.setOnLongClickListener(null)
         cell.contentDescription = UiKit.tr("Cargando archivos de ${row.label}")
-        cell.minimumHeight = activity.dp(adapter.thumbHeightDp + 6)
+        cell.minimumHeight = activity.dp(adapter.thumbHeightDp)
         return cell
     }
 
@@ -4636,8 +5008,8 @@ class GalleryScreen(
             layoutParams = LinearLayout.LayoutParams(
                 activity.dp(56), activity.dp(56))
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = activity.rounded(
-                theme.surfaceVariant, UiKit.Tokens.RADIUS_THUMBNAIL)
+            // Miniatura recta también en lista (v1.62.0).
+            setBackgroundColor(theme.surfaceVariant)
             contentDescription = null
             importantForAccessibility =
                 View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -5229,6 +5601,13 @@ class GalleryScreen(
     // ---- Selección múltiple ----
 
     private fun onFileTap(file: DriveFile) {
+        // El click que pudiera llegar tras soltar un drag-select no
+        // debe alternar otra vez el elemento inicial.
+        if (dragSelection != null ||
+            System.currentTimeMillis() < suppressFileTapUntilMs) {
+            suppressFileTapUntilMs = 0L
+            return
+        }
         if (selection.active) {
             selection.toggle(file.id)
             syncSelectionUi()
@@ -5238,21 +5617,34 @@ class GalleryScreen(
     }
 
     /**
-     * Pulsación larga entra en selección; devuelve true si la
-     * consume. El padre no intercepta el resto de este toque: la
-     * celda pide disallow-intercept a todos sus ancestros y la
-     * lista marca longPressActive. Mover el dedo sin soltar no
-     * hace scroll accidental ni mueve el chrome, que se congela
-     * tal cual estaba (los filtros pueden seguir ocultos).
+     * Pulsación larga entra en drag-select; devuelve true si la
+     * consume. El modo lo decide el elemento inicial: no
+     * seleccionado selecciona el rango recorrido y seleccionado lo
+     * deselecciona. El padre no intercepta el resto de este toque:
+     * la celda pide disallow-intercept a todos sus ancestros y la
+     * lista marca longPressActive. Mover el dedo sin soltar no hace
+     * scroll accidental ni mueve el chrome, que se congela tal cual
+     * estaba (los filtros pueden seguir ocultos); solo el
+     * auto-scroll de bordes desplaza la lista, despacio.
      */
     private fun onFileLongPress(
         file: DriveFile, pressed: View? = null
     ): Boolean {
-        if (!SelectionLogic.selectionAllowed(view) || file.trashed) {
+        if (!SelectionLogic.selectionAllowed(view) || file.trashed ||
+            selectionBusy) {
             return false
         }
+        val session = DragSelectionLogic.start(
+            sequence = visibleSelectableIds(),
+            baseline = selection.selectedIds,
+            anchorId = file.id
+        ) ?: return false
         gestureGuard = GalleryGestureGuard.onLongPress(gestureGuard)
         pressed?.parent?.requestDisallowInterceptTouchEvent(true)
+        if (::galleryList.isInitialized) {
+            galleryList.parent
+                ?.requestDisallowInterceptTouchEvent(true)
+        }
         chromeAnimator?.cancel()
         chromeAnimator = null
         if (::galleryList.isInitialized) {
@@ -5260,14 +5652,178 @@ class GalleryScreen(
             // Frena un posible fling heredado sin saltar de posición.
             galleryList.smoothScrollBy(0, 0)
         }
-        traceGesture("long-press selection")
-        selection.startWith(file.id)
+        traceGesture("long-press drag-selection")
+        dragSelection = session
+        selection.replace(session.selectedIds)
         syncSelectionUi()
+        mainHandler.removeCallbacks(dragAutoScrollRunnable)
+        dragAutoScrollVelocity = 0f
+        dragAutoScrollLastMs = 0L
+        galleryList.postOnAnimation(dragAutoScrollRunnable)
         return true
     }
 
+    /** Archivo bajo un punto de la lista, o null si no hay celda. */
+    private fun fileAtListPoint(xPx: Float, yPx: Float): DriveFile? {
+        if (!::galleryList.isInitialized ||
+            !::galleryListAdapter.isInitialized ||
+            detailContainer.visibility == View.VISIBLE) return null
+        val rows = galleryListAdapter.rowsSnapshot()
+        for (childIndex in 0 until galleryList.childCount) {
+            val rowView = galleryList.getChildAt(childIndex)
+                ?: continue
+            if (yPx < rowView.top || yPx >= rowView.bottom) continue
+            val row = rows.getOrNull(
+                galleryList.firstVisiblePosition + childIndex)
+                ?: return null
+            return when (row.type) {
+                GalleryScrollLogic.RowType.FILE_LIST ->
+                    fileForGalleryRow(row, 0)
+                GalleryScrollLogic.RowType.FILE_CELLS -> {
+                    val group = rowView as? ViewGroup ?: return null
+                    val centers = mutableListOf<Float>()
+                    val columns = mutableListOf<Int>()
+                    for (column in 0 until group.childCount) {
+                        val cell = group.getChildAt(column)
+                            ?: continue
+                        if (cell.visibility != View.VISIBLE ||
+                            cell.width <= 0 || cell.height <= 0) {
+                            continue
+                        }
+                        centers += rowView.left + cell.left +
+                            cell.width / 2f
+                        columns += column
+                    }
+                    val nearest = DragSelectionLogic.nearestColumn(
+                        xPx, centers)
+                    if (nearest < 0) {
+                        null
+                    } else {
+                        fileForGalleryRow(row, columns[nearest])
+                    }
+                }
+                else -> null
+            }
+        }
+        return null
+    }
+
+    /** Archivo de una fila compuesta, misma fuente que el adaptador. */
+    private fun fileForGalleryRow(
+        row: GalleryScrollLogic.Row, column: Int
+    ): DriveFile? {
+        val sourceFiles = when (row.key) {
+            "recent" -> homeData?.recentFiles.orEmpty()
+            "starred" -> homeData?.starredFiles.orEmpty()
+            else -> adapter.currentFiles()
+        }
+        val globalIndex = row.start + column
+        val fileIndex = if (GalleryScrollLogic.isIndexRow(row)) {
+            globalIndex - timelineWindowOffset
+        } else {
+            globalIndex
+        }
+        return sourceFiles.getOrNull(fileIndex)
+            ?.takeUnless { it.trashed }
+    }
+
+    /**
+     * Primera/última fila con archivo visible, para cuando el
+     * dedo está en el extremo físico y el punto acotado cae en
+     * una cabecera de sección u otra fila sin archivo.
+     */
+    private fun extremeFileAtListPoint(
+        xPx: Float, rawListY: Float
+    ): DriveFile? {
+        if (!::galleryList.isInitialized) return null
+        val indices = if (rawListY < galleryList.height / 2f) {
+            0 until galleryList.childCount
+        } else {
+            (galleryList.childCount - 1) downTo 0
+        }
+        for (childIndex in indices) {
+            val rowView = galleryList.getChildAt(childIndex)
+                ?: continue
+            val centerY = (rowView.top + rowView.bottom) / 2f
+            fileAtListPoint(xPx, centerY)?.let { return it }
+        }
+        return null
+    }
+
+    /** Actualiza el rango según el archivo bajo el dedo. */
+    private fun updateDragSelectionAt(rootX: Float, rootY: Float) {
+        val session = dragSelection ?: return
+        if (!::galleryList.isInitialized) return
+        val rootLocation = IntArray(2)
+        val listLocation = IntArray(2)
+        root.getLocationInWindow(rootLocation)
+        galleryList.getLocationInWindow(listLocation)
+        val rawListX = rootX + rootLocation[0] - listLocation[0]
+        val rawListY = rootY + rootLocation[1] - listLocation[1]
+        // El hit-test se acota a la lista visible aunque el dedo
+        // llegue al fondo de la pantalla sobre los tabs o a lo
+        // más alto bajo la status bar: se selecciona la fila del
+        // extremo visible en esa dirección.
+        val listX = rawListX.coerceIn(
+            0f, (galleryList.width - 1).coerceAtLeast(0).toFloat())
+        val listY = rawListY.coerceIn(
+            1f, (galleryList.height - 1).coerceAtLeast(1).toFloat())
+        val file = fileAtListPoint(listX, listY)
+            ?: extremeFileAtListPoint(listX, rawListY)
+            ?: return
+        val updated = DragSelectionLogic.moveToId(session, file.id)
+        if (updated.currentIndex == session.currentIndex) return
+        dragSelection = updated
+        val selected = updated.selectedIds
+        if (selected != selection.selectedIds.toSet()) {
+            selection.replace(selected)
+            syncSelectionUi()
+        }
+    }
+
+    /** Auto-scroll acelerado dentro de las zonas invisibles. */
+    private fun dragAutoScrollPx(): Int {
+        if (!::galleryList.isInitialized) return 0
+        val rootLocation = IntArray(2)
+        val listLocation = IntArray(2)
+        root.getLocationInWindow(rootLocation)
+        galleryList.getLocationInWindow(listLocation)
+        val listY = dragLastRootY + rootLocation[1] - listLocation[1]
+        // Zonas hasta los extremos físicos útiles: sobre los
+        // tabs o pegado arriba sigue desplazando y seleccionando,
+        // con la aceleración recalculada sobre la zona completa.
+        val geometry = dragEdgeGeometryPx()
+        if (DragSelectionLogic.edgeZone(listY, geometry) ==
+            DragSelectionLogic.EdgeZone.NONE) return 0
+        return DragSelectionLogic.autoScrollPxPerFrame(
+            yPx = listY,
+            geometry = geometry,
+            maxPxPerFrame = activity.dp(
+                DragSelectionLogic.MAX_AUTO_SCROLL_DP_PER_FRAME).toFloat()
+        )
+    }
+
+    /** Soltar mantiene la selección; solo termina la sesión. */
+    private fun endDragSelection() {
+        if (dragSelection == null) return
+        dragSelection = null
+        dragAutoScrollVelocity = 0f
+        dragAutoScrollLastMs = 0L
+        mainHandler.removeCallbacks(dragAutoScrollRunnable)
+        suppressFileTapUntilMs =
+            System.currentTimeMillis() + 700L
+        if (::galleryList.isInitialized) {
+            galleryList.longPressActive = false
+        }
+        syncSelectionUi()
+    }
+
     private fun clearSelection() {
-        if (!selection.active) return
+        if (!selection.active && dragSelection == null) return
+        dragSelection = null
+        dragAutoScrollVelocity = 0f
+        dragAutoScrollLastMs = 0L
+        mainHandler.removeCallbacks(dragAutoScrollRunnable)
         selection.clear()
         syncSelectionUi()
     }
@@ -5281,6 +5837,7 @@ class GalleryScreen(
             galleryListAdapter.notifySelectionChanged()
         }
         if (::selectionBar.isInitialized) syncSelectionBar()
+        syncSelectionChrome()
         syncOverlayMargins()
         syncListBottomPadding()
         if (::selectionBar.isInitialized) {
@@ -5339,17 +5896,40 @@ class GalleryScreen(
      * ninguna etiqueta se parte ni se comprime a vertical.
      */
     private fun syncSelectionBar() {
-        selectionBar.removeAllViews()
-        if (!selection.active) {
+        // Durante el arrastre no hay barra ni contador sobre las
+        // fotos. Al soltar aparece si queda selección; si el
+        // rango deseleccionó hasta cero, no aparece.
+        if (!DragSelectionLogic.selectionBarVisible(
+                selection.active, dragSelection != null)) {
+            selectionBar.removeAllViews()
+            selectionCountView = null
+            selectionBarSignature = null
             selectionBar.visibility = View.GONE
             return
         }
         selectionBar.visibility = View.VISIBLE
+        val signature = view.name + "|" + (openAlbum != null) +
+            "|" + selectionBusy + "|" + I18n.current
+        if (selectionBarSignature == signature &&
+            selectionBar.childCount > 0 &&
+            selectionCountView != null) {
+            // Drag-select: solo cambia el contador, sin reconstruir
+            // botones ni hacer parpadear la barra.
+            selectionCountView?.apply {
+                text = SelectionLogic.countText(selection.count)
+                contentDescription =
+                    SelectionLogic.countText(selection.count) + ". " +
+                        UiKit.tr("Pulsa archivos para añadir o quitar")
+            }
+            return
+        }
+        selectionBarSignature = signature
+        selectionBar.removeAllViews()
         val header = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
         }
-        header.addView(activity.label(
+        val countView = activity.label(
             SelectionLogic.countText(selection.count),
             15f, bold = true, topMarginDp = 0
         ).apply {
@@ -5361,9 +5941,11 @@ class GalleryScreen(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             )
             contentDescription =
-                SelectionLogic.countText(selection.count) +
-                    ". Pulsa archivos para añadir o quitar."
-        })
+                SelectionLogic.countText(selection.count) + ". " +
+                    UiKit.tr("Pulsa archivos para añadir o quitar")
+        }
+        selectionCountView = countView
+        header.addView(countView)
         header.addView(compactButton(
             "Cancelar", respectSelectionBusy = true) {
             clearSelection()
@@ -5374,50 +5956,93 @@ class GalleryScreen(
         })
         selectionBar.addView(header)
 
+        // Principales en orden exacto y a igual ancho, sin scroll
+        // ni recortes: Descargar, Mover, Borrar, Más opciones.
         val actionRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, activity.dp(8), activity.dp(4), 0)
+            setPadding(0, activity.dp(8), 0, 0)
         }
-        fun addAction(button: android.widget.Button) {
-            (button.layoutParams as LinearLayout.LayoutParams)
-                .marginEnd = activity.dp(8)
-            actionRow.addView(button)
-        }
-        addAction(compactButton(
-            "Seleccionar visibles", respectSelectionBusy = true) {
-            selection.selectVisible(visibleSelectableIds())
-            syncSelectionUi()
-        }.apply {
-            contentDescription =
-                "Seleccionar los archivos visibles en esta vista"
-        })
-        val actions = SelectionLogic.availableActions(
+        val primary = SelectionLogic.primaryActions(
             view, inAlbum = openAlbum != null
         )
-        for (action in actions) {
-            addAction(compactButton(
+        primary.forEachIndexed { index, action ->
+            val button = compactButton(
                 action.label,
                 danger = action == SelectionAction.TRASH,
                 respectSelectionBusy = true
             ) {
                 onSelectionAction(action)
-            })
-        }
-        selectionBar.addView(
-            android.widget.HorizontalScrollView(activity).apply {
-                isHorizontalScrollBarEnabled = false
-                isHorizontalFadingEdgeEnabled = false
-                setFadingEdgeLength(0)
-                overScrollMode = View.OVER_SCROLL_NEVER
-                addView(actionRow)
+            }.apply {
+                setPadding(
+                    activity.dp(2), activity.dp(8),
+                    activity.dp(2), activity.dp(8)
+                )
+                // Texto completo sin truncar: tamaño adaptativo y
+                // hasta 2 líneas en estrecho/fuente grande.
+                val window = activity.responsiveWindow()
+                textSize = when {
+                    window.widthDp < 380 ||
+                        window.fontScale > 1.15f -> 12.5f
+                    window.widthDp < 430 -> 13.5f
+                    else -> 15f
+                }
+                setSingleLine(false)
+                maxLines = 2
+                gravity = android.view.Gravity.CENTER
+                ellipsize = null
+                minHeight = activity.dp(56)
+                minimumHeight = activity.dp(56)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ).apply {
+                    if (index < primary.lastIndex) {
+                        marginEnd = activity.dp(8)
+                    }
+                }
+                contentDescription = when (action) {
+                    SelectionAction.DOWNLOAD -> UiKit.tr(
+                        "Descargar la selección")
+                    SelectionAction.MOVE -> UiKit.tr(
+                        "Mover la selección a una carpeta")
+                    SelectionAction.TRASH -> UiKit.tr(
+                        "Enviar la selección a la papelera")
+                    SelectionAction.MORE -> UiKit.tr(
+                        "Más opciones para la selección")
+                    else -> UiKit.tr(action.label)
+                }
             }
+            actionRow.addView(button)
+        }
+        selectionBar.addView(actionRow)
+    }
+
+    /** «Más opciones»: resto de acciones existentes, lista tocable. */
+    private fun promptMoreSelectionOptions() {
+        val more = SelectionLogic.moreActions(
+            view, inAlbum = openAlbum != null
         )
+        if (more.isEmpty() || selectionBusy) return
+        AlertDialog.Builder(activity)
+            .setTitle("Más opciones")
+            .setItems(more.map { it.label }.toTypedArray()) { _, which ->
+                onSelectionAction(more[which])
+            }
+            .setNegativeButton("Cancelar", null)
+            .showSafe()
     }
 
     private fun onSelectionAction(action: SelectionAction) {
         val ids = selection.selectedIds
         if (ids.isEmpty() || selectionBusy) return
         when (action) {
+            SelectionAction.DOWNLOAD -> downloadSelection(ids)
+            SelectionAction.MORE -> promptMoreSelectionOptions()
+            SelectionAction.SELECT_VISIBLE -> {
+                selection.selectVisible(visibleSelectableIds())
+                syncSelectionUi()
+            }
+            SelectionAction.SHARE -> shareSelection(ids)
+            SelectionAction.DETAILS -> showSelectionDetails(ids)
             SelectionAction.FAVORITE -> runBulkSelection(
                 BulkFileAction.FAVORITE, ids
             ) { "Marcados favoritos: ${it.affected}" }
@@ -5463,6 +6088,311 @@ class GalleryScreen(
                 runBulkSelection(
                     BulkFileAction.TRASH, ids, confirm = true
                 ) { "Enviados a la papelera: ${it.affected}" }
+            }
+        }
+    }
+
+    /** Archivos de la selección: cargados primero, resto del servidor. */
+    private fun resolveSelectionFiles(ids: List<String>): List<DriveFile> {
+        val known = mutableMapOf<String, DriveFile>()
+        adapter.currentFiles().forEach { known[it.id] = it }
+        homeData?.recentFiles?.forEach { known[it.id] = it }
+        homeData?.starredFiles?.forEach { known[it.id] = it }
+        detailFile?.let { known[it.id] = it }
+        return ids.map { id -> known[id] ?: repository.file(id) }
+    }
+
+    /** Diálogo de progreso cancelable para descargar/compartir. */
+    private fun selectionProgressDialog(
+        title: String
+    ): Pair<AlertDialog, TextView> {
+        val text = activity.label(title, 15f, topMarginDp = 0)
+        val bar = android.widget.ProgressBar(
+            activity, null,
+            android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            // El % exacto va en el texto; la barra solo indica
+            // actividad sin fingir un progreso que no medimos.
+            isIndeterminate = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = activity.dp(12) }
+        }
+        val box = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(activity.dp(20), activity.dp(16),
+                activity.dp(20), activity.dp(8))
+            addView(text)
+            addView(bar)
+        }
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle(title)
+            .setView(box)
+            .setCancelable(false)
+            .setNegativeButton("Cancelar") { _, _ ->
+                selectionDownloadCancelled = true
+            }
+            .create()
+        if (!activity.isFinishing && !activity.isDestroyed) {
+            runCatching { dialog.showTranslated() }
+        }
+        // El texto lleva el detalle (n/total · nombre · %).
+        return dialog to text
+    }
+
+    /**
+     * Descargar selección: 1 archivo = original vía SAF existente;
+     * varios = ZIP en streaming al destino SAF elegido, nombres
+     * únicos seguros y SHA-256 verificado por archivo. Nada se
+     * carga entero en RAM; error/cancelación descarta el ZIP.
+     */
+    private fun downloadSelection(ids: List<String>) {
+        if (ids.isEmpty() || selectionBusy) return
+        if (!SelectionDownloadLogic.isZip(ids.size)) {
+            selectionBusy = true
+            syncSelectionBar()
+            thread {
+                try {
+                    val file = resolveSelectionFiles(ids).single()
+                    ui {
+                        selectionBusy = false
+                        syncSelectionUi()
+                        saveCopy(file)
+                    }
+                } catch (e: Throwable) {
+                    CrashLog.record(activity, "descargar selección", e)
+                    ui {
+                        selectionBusy = false
+                        toast(UiLogic.friendlyError(e.message))
+                        syncSelectionUi()
+                    }
+                }
+            }
+            return
+        }
+        settings.pendingSaveSelectionIds = ids
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE,
+                SelectionDownloadLogic.zipFileName(ids.size))
+        }
+        try {
+            activity.startActivityForResult(intent, REQ_CREATE_FILE)
+        } catch (e: Exception) {
+            settings.pendingSaveSelectionIds = emptyList()
+            toast("No se pudo abrir el selector de destino: ${e.message}")
+        }
+    }
+
+    /** Escribe el ZIP de la selección al destino SAF ya elegido. */
+    private fun writeSelectionZip(uri: Uri, ids: List<String>) {
+        selectionBusy = true
+        selectionDownloadCancelled = false
+        syncSelectionBar()
+        val (dialog, progressText) = selectionProgressDialog(
+            "Preparando ZIP de la selección…")
+        thread {
+            var failure: Throwable? = null
+            try {
+                val files = resolveSelectionFiles(ids)
+                val entryNames = SelectionDownloadLogic.uniqueEntryNames(
+                    files.map { it.name to it.id })
+                val totalBytes = files.sumOf { it.size }
+                    .coerceAtLeast(1L)
+                var doneBytes = 0L
+                var lastPercent = -1
+                val raw = activity.contentResolver
+                    .openOutputStream(uri, "wt")
+                    ?: throw DriveException(
+                        0, "Android no permitió escribir en el destino.")
+                raw.use { stream ->
+                    ZipOutputStream(stream).use { zip ->
+                        zip.setLevel(Deflater.BEST_SPEED)
+                        files.forEachIndexed { index, file ->
+                            if (selectionDownloadCancelled) {
+                                throw java.util.concurrent
+                                    .CancellationException()
+                            }
+                            zip.putNextEntry(ZipEntry(entryNames[index]))
+                            val digest =
+                                MessageDigest.getInstance("SHA-256")
+                            var written = 0L
+                            // Sin .use: cerrar el digest cerraría
+                            // el ZIP tras el primer archivo.
+                            val out = DigestOutputStream(zip, digest)
+                            run {
+                                repository.downloadOriginal(
+                                    file, out) { done, _ ->
+                                    if (selectionDownloadCancelled) {
+                                        throw java.util.concurrent
+                                            .CancellationException()
+                                    }
+                                    written = done
+                                    val percent = ((doneBytes + done) *
+                                        100 / totalBytes).toInt()
+                                    if (percent != lastPercent) {
+                                        lastPercent = percent
+                                        ui {
+                                            progressText.text =
+                                                "${index + 1}/${files.size}" +
+                                                    " · ${file.name}" +
+                                                    " · $percent %"
+                                        }
+                                    }
+                                }
+                            }
+                            val sha = digest.digest()
+                                .joinToString("") { "%02x".format(it) }
+                            if (written != file.size ||
+                                (file.sha256.isNotEmpty() &&
+                                    sha != file.sha256.lowercase())) {
+                                throw DriveException(
+                                    0, "La descarga de ${file.name} no " +
+                                        "coincide con el original " +
+                                        "(tamaño/SHA-256); se ha " +
+                                        "descartado el ZIP.")
+                            }
+                            zip.closeEntry()
+                            doneBytes += written
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                failure = e
+                runCatching {
+                    DocumentsContract.deleteDocument(
+                        activity.contentResolver, uri)
+                }
+            }
+            ui {
+                dialog.dismiss()
+                selectionBusy = false
+                when {
+                    failure == null -> toast(
+                        "ZIP guardado y verificado: " +
+                            SelectionDownloadLogic.zipFileName(ids.size))
+                    failure is java.util.concurrent.CancellationException ->
+                        toast("Descarga de la selección cancelada")
+                    else -> {
+                        CrashLog.record(
+                            activity, "descargar selección ZIP", failure)
+                        toast("No se pudo descargar la selección: " +
+                            UiLogic.friendlyError(failure.message))
+                    }
+                }
+                syncSelectionUi()
+            }
+        }
+    }
+
+    /** Compartir selección: originales verificados a caché + chooser. */
+    private fun shareSelection(ids: List<String>) {
+        if (ids.isEmpty() || selectionBusy) return
+        selectionBusy = true
+        selectionDownloadCancelled = false
+        syncSelectionBar()
+        val (dialog, progressText) = selectionProgressDialog(
+            "Descargando selección…")
+        thread {
+            try {
+                val files = resolveSelectionFiles(ids)
+                val uris = ArrayList<Uri>()
+                files.forEachIndexed { index, file ->
+                    if (selectionDownloadCancelled) {
+                        throw java.util.concurrent.CancellationException()
+                    }
+                    ui {
+                        progressText.text =
+                            "${index + 1}/${files.size} · ${file.name}"
+                    }
+                    val target = downloadToCache(file)
+                    uris += FileProvider.getUriForFile(
+                        activity,
+                        "${activity.packageName}.fileprovider", target)
+                }
+                val mime = files.map { it.mime }.distinct()
+                    .singleOrNull()?.ifBlank { "*/*" } ?: "*/*"
+                val intent = if (uris.size == 1) {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = mime
+                        putExtra(Intent.EXTRA_STREAM, uris.single())
+                    }
+                } else {
+                    Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                        type = mime
+                        putParcelableArrayListExtra(
+                            Intent.EXTRA_STREAM, uris)
+                    }
+                }.apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                ui {
+                    dialog.dismiss()
+                    selectionBusy = false
+                    syncSelectionUi()
+                    activity.startActivity(Intent.createChooser(
+                        intent, UiKit.tr("Compartir selección")))
+                }
+            } catch (e: Throwable) {
+                ui {
+                    dialog.dismiss()
+                    selectionBusy = false
+                    if (e is java.util.concurrent.CancellationException) {
+                        toast("Descarga de la selección cancelada")
+                    } else {
+                        CrashLog.record(
+                            activity, "compartir selección", e)
+                        toast("No se pudo compartir la selección: " +
+                            UiLogic.friendlyError(e.message))
+                    }
+                    syncSelectionUi()
+                }
+            }
+        }
+    }
+
+    /** Detalles de la selección: conteo, tamaño, tipos y fechas. */
+    private fun showSelectionDetails(ids: List<String>) {
+        if (ids.isEmpty() || selectionBusy) return
+        selectionBusy = true
+        syncSelectionBar()
+        thread {
+            try {
+                val files = resolveSelectionFiles(ids)
+                val total = files.sumOf { it.size }
+                val types = files.groupingBy { it.typeLabel }
+                    .eachCount().entries
+                    .sortedByDescending { it.value }
+                    .joinToString(" · ") { "${it.key}: ${it.value}" }
+                val dates = files.map { TimelineLogic.detailDateSec(it) }
+                val range = if (dates.isEmpty()) "" else
+                    formatDate(dates.min()) + " — " +
+                        formatDate(dates.max())
+                val favorites = files.count { it.favorite }
+                ui {
+                    selectionBusy = false
+                    syncSelectionUi()
+                    AlertDialog.Builder(activity)
+                        .setTitle("Detalles de la selección")
+                        .setMessage(
+                            SelectionLogic.countText(files.size) +
+                                "\n" + formatBytes(total) +
+                                "\n" + types +
+                                "\n" + range +
+                                "\n" + UiKit.tr("Favoritos") +
+                                ": " + favorites)
+                        .setPositiveButton("Entendido", null)
+                        .showSafe()
+                }
+            } catch (e: Throwable) {
+                CrashLog.record(activity, "detalles selección", e)
+                ui {
+                    selectionBusy = false
+                    toast(UiLogic.friendlyError(e.message))
+                    syncSelectionUi()
+                }
             }
         }
     }
@@ -5572,8 +6502,11 @@ class GalleryScreen(
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
         content.addView(activity.caption(
-            "${file.typeLabel} · ${formatBytes(file.size)} · " +
-                "${TimelineLogic.detailDateLabel(file).lowercase()} " +
+            UiKit.tr(file.typeLabel) + " · " +
+                formatBytes(file.size) + " · " +
+                UiKit.tr(
+                    TimelineLogic.detailDateLabel(file).lowercase()
+                ) + " " +
                 formatDate(TimelineLogic.detailDateSec(file)),
             topMarginDp = 2
         ))
@@ -5702,7 +6635,8 @@ class GalleryScreen(
                         motionHold = MotionLogic.onUpOrCancel(motionHold)
                         if (wasPlaying) {
                             stopInlineMotion()
-                            view.performClick()
+                            suppressViewerOpenUntilMs =
+                                android.os.SystemClock.uptimeMillis() + 600
                             true
                         } else {
                             false
@@ -5722,6 +6656,17 @@ class GalleryScreen(
                                 }
                             }
                         }
+                }
+            }
+        }
+        if (file.isImage && !file.trashed) {
+            previewFrame.isClickable = true
+            previewFrame.contentDescription =
+                file.name + ". " + I18n.t("viewer.hint")
+            previewFrame.setOnClickListener {
+                if (android.os.SystemClock.uptimeMillis() >=
+                    suppressViewerOpenUntilMs) {
+                    openPhotoViewer(file)
                 }
             }
         }
@@ -5775,7 +6720,8 @@ class GalleryScreen(
         if (!file.isImage) {
             content.addView(
                 activity.label(
-                    "${file.typeLabel} · ${formatBytes(file.size)}",
+                    UiKit.tr(file.typeLabel) + " · " +
+                        formatBytes(file.size),
                     15f, bold = true, topMarginDp = 8
                 )
             )
@@ -5785,11 +6731,11 @@ class GalleryScreen(
         metaCard.addView(activity.label("Detalles", 16f, bold = true, topMarginDp = 0))
         metaCard.addView(activity.label(
             buildString {
-                append("Tamaño: ${formatBytes(file.size)} · ${file.mime}\n")
+                append(UiKit.tr("Tamaño: ${formatBytes(file.size)} · ${file.mime}") + "\n")
                 DetailLogic.dimensions(file.width, file.height)
-                    ?.let { append("Dimensiones: $it\n") }
+                    ?.let { append(UiKit.tr("Dimensiones: $it") + "\n") }
                 DetailLogic.duration(file.durationMs)
-                    ?.let { append("Duración: $it\n") }
+                    ?.let { append(UiKit.tr("Duración: $it") + "\n") }
                 if (file.isMotion) {
                     append(
                         I18n.t(
@@ -5802,50 +6748,57 @@ class GalleryScreen(
                     )
                 }
                 file.codec?.takeIf { it.isNotBlank() }
-                    ?.let { append("Códec/formato: $it\n") }
+                    ?.let { append(UiKit.tr("Códec/formato: $it") + "\n") }
                 if (file.sha256.isNotBlank()) {
                     append(
                         "SHA-256: ${DetailLogic.shortHash(file.sha256)}\n")
                 }
                 if (file.hasCaptureDate) {
-                    append(
+                    append(UiKit.tr(
                         "Fecha de captura: " +
-                            "${formatDate(file.takenAtSec!!)}\n"
-                    )
-                    append("Subido: ${formatDate(file.createdAtSec)}\n")
+                            formatDate(file.takenAtSec!!)) + "\n")
+                    append(UiKit.tr(
+                        "Subido: ${formatDate(file.createdAtSec)}") +
+                        "\n")
                 } else {
                     // Sin captura conocida no se disfraza la subida.
-                    append(
+                    append(UiKit.tr(
                         "Fecha de subida: " +
-                            "${formatDate(file.createdAtSec)}\n"
-                    )
+                            formatDate(file.createdAtSec)) + "\n")
                 }
                 // Fuente de la fecha de la línea de tiempo, en español:
                 // EXIF/MediaStore/vídeo/PDF/nombre/modificación local/subida.
-                append(
+                append(UiKit.tr(
                     "Fuente de la fecha: " +
-                        "${TakenSourceLabels.label(file.takenSource)}\n"
-                )
-                append(
+                        TakenSourceLabels.label(file.takenSource)) +
+                    "\n")
+                append(UiKit.tr(
                     "Origen/carpeta: " +
-                        "${UiLogic.breadcrumb(file.folder)}\n")
-                append("Actualizado: ${formatDate(file.updatedAtSec)}\n")
-                append("Favorito: ${if (file.favorite) "sí" else "no"}\n")
-                append(
-                    "Versión: ${file.versionNo}" +
-                        if (file.versionCount > 0) {
-                            " de ${file.versionCount} en el historial"
-                        } else {
-                            ""
-                        } + "\n")
-                append(
-                    "Copia externa: " +
-                        if (file.backedUpAtSec != null) {
-                            "confirmada el ${formatDate(file.backedUpAtSec)}"
-                        } else "pendiente"
-                )
+                        UiLogic.breadcrumb(file.folder)) + "\n")
+                append(UiKit.tr(
+                    "Actualizado: ${formatDate(file.updatedAtSec)}") +
+                    "\n")
+                append(UiKit.tr(
+                    "Favorito: " +
+                        if (file.favorite) "sí" else "no") + "\n")
+                append(UiKit.tr(
+                    if (file.versionCount > 0) {
+                        "Versión: ${file.versionNo} de " +
+                            "${file.versionCount} en el historial"
+                    } else {
+                        "Versión: ${file.versionNo}"
+                    }) + "\n")
+                append(UiKit.tr(
+                    if (file.backedUpAtSec != null) {
+                        "Copia externa: confirmada el " +
+                            formatDate(file.backedUpAtSec)
+                    } else {
+                        "Copia externa: pendiente"
+                    }))
                 if (file.trashed) {
-                    append("\nEn la papelera desde ${formatDate(file.deletedAtSec ?: 0)}")
+                    append("\n" + UiKit.tr(
+                        "En la papelera desde " +
+                            formatDate(file.deletedAtSec ?: 0)))
                 }
             },
             14f, topMarginDp = 6
@@ -6453,7 +7406,208 @@ class GalleryScreen(
             .showSafe()
     }
 
+
+    // ---- Visor de foto entera (v1.63.0) ----
+
+    private fun openPhotoViewer(file: DriveFile) {
+        stopInlineMotion(release = true)
+        val context = PhotoViewerLogic.contextPhotos(
+            adapter.currentFiles(), { it.isImage }, { it.trashed })
+        viewerFiles = if (context.any { it.id == file.id }) {
+            context
+        } else {
+            listOf(file)
+        }
+        viewerIndex = viewerFiles.indexOfFirst { it.id == file.id }
+            .coerceAtLeast(0)
+        val overlay = viewerOverlay ?: buildPhotoViewer()
+        overlay.visibility = View.VISIBLE
+        root.bringChildToFront(overlay)
+        showViewerFile()
+    }
+
+    private fun buildPhotoViewer(): FrameLayout {
+        val overlay = FrameLayout(activity).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT)
+            visibility = View.GONE
+        }
+        val image = ZoomableImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT)
+            onSingleTap = { closePhotoViewer() }
+            onSwipe = { direction -> viewerSwipe(direction) }
+            onLongPressStart = { startViewerMotion() }
+            onLongPressEnd = { stopViewerMotion() }
+        }
+        viewerImage = image
+        overlay.addView(image)
+        val video = VideoView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT)
+            visibility = View.GONE
+        }
+        viewerVideo = video
+        overlay.addView(video)
+        val controls = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setBackgroundColor(0x66000000)
+            setPadding(activity.dp(8), activity.dp(6),
+                activity.dp(12), activity.dp(6))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP)
+        }
+        val close = TextView(activity).apply {
+            text = "✕"
+            textSize = 20f
+            setTextColor(android.graphics.Color.WHITE)
+            setPadding(activity.dp(12), activity.dp(6),
+                activity.dp(12), activity.dp(6))
+            contentDescription = I18n.t("viewer.close")
+            isClickable = true
+            setOnClickListener { closePhotoViewer() }
+        }
+        controls.addView(close)
+        val title = TextView(activity).apply {
+            textSize = 14f
+            setTextColor(android.graphics.Color.WHITE)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        viewerTitle = title
+        controls.addView(title)
+        viewerControls = controls
+        overlay.addView(controls)
+        viewerOverlay = overlay
+        root.addView(overlay)
+        return overlay
+    }
+
+    private fun showViewerFile() {
+        val file = viewerFiles.getOrNull(viewerIndex) ?: return
+        stopViewerMotion()
+        viewerImage?.resetZoom()
+        viewerImage?.contentDescription =
+            file.name + ". " + I18n.t("viewer.hint") +
+                if (MotionLogic.isPlayable(file)) {
+                    " " + I18n.t("motion.hold_hint")
+                } else {
+                    ""
+                }
+        viewerTitle?.text = file.name + " · " + I18n.t(
+            "viewer.counter",
+            (viewerIndex + 1).toString(),
+            viewerFiles.size.toString())
+        viewerControls?.visibility = View.VISIBLE
+        viewerControls?.removeCallbacks(viewerHideControls)
+        viewerControls?.postDelayed(viewerHideControls, 2500)
+        viewerImage?.let { image ->
+            imageLoader.load(
+                image, file, DriveClient.ImageKind.PREVIEW,
+                placeholderRes = android.R.drawable.ic_menu_gallery,
+                targetPx = 2048)
+        }
+    }
+
+    private fun viewerSwipe(direction: Int) {
+        val next = PhotoViewerLogic.neighborIndex(
+            viewerIndex, direction, viewerFiles.size)
+        if (next == viewerIndex) return
+        viewerIndex = next
+        showViewerFile()
+    }
+
+    private fun closePhotoViewer(syncDetail: Boolean = true) {
+        val overlay = viewerOverlay ?: return
+        if (overlay.visibility != View.VISIBLE) return
+        stopViewerMotion()
+        viewerControls?.removeCallbacks(viewerHideControls)
+        overlay.visibility = View.GONE
+        // El detalle de detrás sigue a la foto que estabas viendo.
+        val current = viewerFiles.getOrNull(viewerIndex)
+        if (syncDetail && current != null && detailFile?.id != current.id &&
+            detailContainer.visibility == View.VISIBLE) {
+            showDetail(current)
+        }
+    }
+
+    private fun startViewerMotion() {
+        val file = viewerFiles.getOrNull(viewerIndex) ?: return
+        if (!MotionLogic.isPlayable(file)) return
+        viewerMotionPlaying = true
+        val cached = motionTarget?.takeIf { it.first == file.id }
+            ?.second
+        if (cached != null) {
+            playViewerMotion(file, cached.first, cached.second)
+            return
+        }
+        thread {
+            try {
+                val target = repository.motionStreamTarget(file)
+                ui {
+                    motionTarget = file.id to target
+                    if (viewerMotionPlaying &&
+                        viewerFiles.getOrNull(viewerIndex)?.id ==
+                        file.id) {
+                        playViewerMotion(
+                            file, target.first, target.second)
+                    }
+                }
+            } catch (e: Throwable) {
+                CrashLog.record(activity, "motion", e)
+                ui {
+                    viewerMotionPlaying = false
+                    toast(I18n.t(
+                        "motion.play_failed", e.message ?: ""))
+                }
+            }
+        }
+    }
+
+    private fun playViewerMotion(
+        file: DriveFile, url: String, headers: Map<String, String>
+    ) {
+        val video = viewerVideo ?: return
+        video.setOnPreparedListener {
+            if (viewerMotionPlaying) {
+                video.visibility = View.VISIBLE
+                video.start()
+            }
+        }
+        video.setOnCompletionListener {
+            if (viewerMotionPlaying) {
+                runCatching { video.seekTo(0); video.start() }
+            }
+        }
+        video.setOnErrorListener { _, what, extra ->
+            stopViewerMotion()
+            toast(I18n.t("motion.play_failed", "$what/$extra"))
+            true
+        }
+        video.setVideoURI(Uri.parse(url), headers)
+    }
+
+    private fun stopViewerMotion() {
+        viewerMotionPlaying = false
+        val video = viewerVideo ?: return
+        runCatching {
+            if (video.isPlaying) video.pause()
+            video.stopPlayback()
+        }
+        video.visibility = View.GONE
+    }
+
     private fun hideDetail() {
+        runCatching { closePhotoViewer(syncDetail = false) }
         runCatching { stopInlineMotion(release = true) }
         runCatching { playerScreen?.release() }
         runCatching { pdfScreen?.release() }
@@ -6474,6 +7628,10 @@ class GalleryScreen(
      * subiendo arriba: nunca se sale de la app por accidente.
      */
     fun handleBack(): Boolean {
+        if (viewerOverlay?.visibility == View.VISIBLE) {
+            closePhotoViewer()
+            return true
+        }
         val folderLevel = when (filter.folder) {
             FolderSelection.All ->
                 GalleryBackNavigation.FolderLevel.ALL
@@ -6962,6 +8120,19 @@ class GalleryScreen(
 
     fun handleActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode != REQ_CREATE_FILE) return
+        val selectionIds = settings.pendingSaveSelectionIds
+        if (selectionIds.isNotEmpty()) {
+            settings.pendingSaveSelectionIds = emptyList()
+            val zipUri: Uri? = data?.data
+            if (resultCode != Activity.RESULT_OK || zipUri == null) {
+                if (resultCode == Activity.RESULT_OK) {
+                    toast("Guardado cancelado: no se recibió destino.")
+                }
+                return
+            }
+            writeSelectionZip(zipUri, selectionIds)
+            return
+        }
         val fileId = settings.pendingSaveFileId
         val motion = settings.pendingSaveMotion
         settings.pendingSaveFileId = ""

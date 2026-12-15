@@ -150,17 +150,17 @@ def validate_manifest(payload) -> Manifest:
 # confianza que el propio código) y el hash detecta corrupción o
 # sustitución del archivo en disco antes de ejecutarlo.
 _COMMON = "examples/service_common.py"
-_COMMON_SHA = ("6d6aef62c5365bcb91f0347c67b9a361"
-               "dc1bd56b689792ce5ae1c16836f0942a")
+_COMMON_SHA = ("371b541f3a36067015cd67c97befb01c"
+               "926288f80eb2efa22eb7a398f6d33dcd")
 CATALOG = [
     {"id": "notas", "name": "Notas", "category": "productividad",
-     "version": "1.1.0",
+     "version": "1.2.0",
      "description": "Notas de texto en su propio directorio, "
                     "arranque bajo demanda y parada por inactividad.",
      "entry": "examples/notes_service.py",
      "files": {"examples/notes_service.py":
-               "e17f320694e32cec5af97c5b06bf12e225c92cab64d7a60da7c10e9"
-               "1233caa9b"},
+               "6a29812d25f4d3b0fe67df585cc563cc868a2cbcc5cd5112f197296f"
+               "b605a049"},
      "permissions": ["data:own"], "quota_mb": 64, "memory_mb": 64},
     {"id": "voz", "name": "Voz", "category": "multimedia",
      "version": "1.0.0",
@@ -214,15 +214,26 @@ def catalog_manifests(root: Path) -> dict:
     return manifests
 
 
-def example_notes_manifest(root: Path) -> Manifest:
-    return catalog_manifests(root)["notas"]
+# Duplicado histórico: el bootstrap antiguo dejaba un manifiesto
+# ``notas-ejemplo`` apuntando al mismo código que el Notas real del
+# catálogo. Ya no se crea; si existe en una instalación, se ignora
+# (invisible, sin error) conservando su manifiesto, datos y
+# concesiones en disco. Un manifiesto propio con otro comando no se
+# toca: solo se oculta la copia exacta del ejemplo.
+LEGACY_EXAMPLE_SERVICE_ID = "notas-ejemplo"
+
+
+def _is_legacy_example(manifest: Manifest) -> bool:
+    return manifest.id == LEGACY_EXAMPLE_SERVICE_ID and any(
+        part.replace("\\", "/").endswith("examples/notes_service.py")
+        for part in manifest.command)
 
 
 class ServiceRuntime:
     def __init__(self, *, root: Path, data_dir: Path, profile: Profile,
                  drive_port: int, enabled: bool = True,
                  idle_stop_seconds: int | None = None, clock=time.time,
-                 adapter: str = "generic", index_provider=None):
+                 adapter: str = "generic"):
         self.root = Path(root).resolve()
         self.base = Path(data_dir) / "services"
         self.profile = profile
@@ -230,7 +241,6 @@ class ServiceRuntime:
         self.enabled = enabled
         self.default_idle = idle_stop_seconds or profile.idle_stop_seconds
         self.adapter = adapter
-        self.index_provider = index_provider
         self.clock = clock
         self._lock = threading.RLock()
         self._procs: dict[str, subprocess.Popen] = {}
@@ -260,6 +270,8 @@ class ServiceRuntime:
                 try:
                     manifest = validate_manifest(json.loads(
                         path.read_text(encoding="utf-8")))
+                    if _is_legacy_example(manifest):
+                        continue
                     if manifest.id in manifests:
                         raise ValueError(
                             f"id duplicado/reservado: {manifest.id}")
@@ -349,7 +361,12 @@ class ServiceRuntime:
                 stored = raw
         except (OSError, ValueError):
             stored = {}
-        state = {}
+        # Concesiones de servicios retirados/ocultos (musica,
+        # documentos, copias, notas-ejemplo) se conservan tal cual:
+        # guardar el estado no debe borrarlas aunque ya no salgan en
+        # el catálogo.
+        state = {sid: entry for sid, entry in stored.items()
+                 if sid not in manifests and isinstance(entry, dict)}
         for sid, manifest in manifests.items():
             entry = stored.get(sid) if isinstance(
                 stored.get(sid), dict) else {}
@@ -362,8 +379,11 @@ class ServiceRuntime:
                 # Migración: un servicio con datos/token previos (p.
                 # ej. Notas ya en uso) queda instalado y activado sin
                 # tocar sus datos; el resto nace disponible.
-                legacy = self._dir(sid).is_dir() and any(
-                    self._dir(sid).rglob("*"))
+                service_dir = self._dir(sid)
+                legacy = service_dir.is_dir() and any(
+                    path.is_file() and path.relative_to(
+                        service_dir).as_posix() != "service.json"
+                    for path in service_dir.rglob("*"))
                 installed = enabled = bool(legacy)
             state[sid] = {
                 "installed": installed, "enabled": enabled,
@@ -530,32 +550,6 @@ class ServiceRuntime:
         return {"id": sid, "lines": tail,
                 "log_bytes": len(text.encode())}
 
-    def _refresh_index(self, sid: str) -> None:
-        """Snapshot legacy de solo lectura; ningún servicio del
-        catálogo actual lo necesita."""
-        needed = {"musica": "drive:read-audio",
-                  "documentos": "drive:read-documents",
-                  "copias": "backups:read"}.get(sid)
-        if needed is None:
-            return
-        granted = needed in self._catalog_state.get(
-            sid, {}).get("granted_permissions", [])
-        payload = {"generated_at": int(self.clock()),
-                   "permission_denied": not granted, "items": []}
-        if granted and self.index_provider is not None:
-            try:
-                provided = self.index_provider(sid) or {}
-                payload.update(provided)
-                payload["permission_denied"] = False
-            except Exception:
-                payload["error"] = "index_unavailable"
-        data = self._dir(sid) / "data"
-        data.mkdir(parents=True, exist_ok=True)
-        tmp = data / "index.json.tmp"
-        tmp.write_text(json.dumps(payload, ensure_ascii=False),
-                       encoding="utf-8")
-        tmp.replace(data / "index.json")
-
     # -- estado --------------------------------------------------------
     def _alive(self, sid: str) -> bool:
         if sid == "drive":
@@ -666,6 +660,8 @@ class ServiceRuntime:
                 if data_dir.is_dir():
                     for path in data_dir.rglob("*"):
                         try:
+                            # index.json legacy: se conserva en
+                            # disco, no se genera ni cuenta.
                             if path.is_file() and path.name != "index.json":
                                 data_bytes += path.stat().st_size
                         except OSError:
@@ -812,7 +808,6 @@ class ServiceRuntime:
         if self._data_bytes(sid) > manifest.quota_mb * 1024**2:
             raise RuntimeError(
                 f"{sid} supera su cuota de {manifest.quota_mb} MiB")
-        self._refresh_index(sid)
         for dep in manifest.depends_on:
             self.start(dep, reason=f"dependencia de {sid}")
         with self._lock:
@@ -959,7 +954,6 @@ class ServiceRuntime:
         if allowed and not is_admin and device_id not in allowed:
             raise PermissionError(
                 f"dispositivo no autorizado para {sid}")
-        self._refresh_index(sid)
         manifest = self._manifests[sid]
         limit = manifest.max_concurrency \
             or self.profile.service_max_concurrency

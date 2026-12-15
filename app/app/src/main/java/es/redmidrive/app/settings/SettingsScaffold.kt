@@ -62,7 +62,7 @@ object SettingsScaffoldLogic {
         SECURITY(
             "seguridad", "Seguridad y dispositivos", "⚿",
             "seguridad dispositivos emparejar revocar token " +
-                "compartidos enlaces invitados personas"
+                "compartidos enlaces invitados"
         ),
         FAMILY(
             "familia", "Familia y permisos", "⌂",

@@ -83,7 +83,7 @@ class GalleryChromeDensityTest {
     }
 
     @Test
-    fun `settle con histeresis segun fraccion y direccion`() {
+    fun `parcial estable al parar sin snap tipo youtube`() {
         val height = 300f
         fun state(offset: Float, direction: Int) =
             GalleryChromeLogic.State(
@@ -93,28 +93,81 @@ class GalleryChromeDensityTest {
                     GalleryChromeLogic.Phase.SHOWING
                 },
                 offset, direction > 0, direction)
-        // Poco recorrido bajando: vuelve dentro.
+        // Al soltar/terminar inercia queda donde estaba, a medias.
+        for ((offset, direction) in listOf(
+            60f to 1, 150f to 1, 150f to -1,
+            90f to -1, 240f to -1)) {
+            val settled = GalleryChromeLogic.settle(
+                state(offset, direction), height)
+            assertEquals(offset, settled.offsetDp, 0.01f)
+            assertEquals(
+                if (direction > 0) {
+                    GalleryChromeLogic.Phase.HIDING
+                } else {
+                    GalleryChromeLogic.Phase.SHOWING
+                }, settled.phase)
+        }
+        // Solo los extremos reales son visible/oculto.
         assertEquals(
             GalleryChromeLogic.Phase.VISIBLE,
-            GalleryChromeLogic.settle(state(60f, 1), height).phase)
-        // Mucho recorrido bajando: completa fuera.
+            GalleryChromeLogic.settle(state(0f, -1), height).phase)
         assertEquals(
             GalleryChromeLogic.Phase.HIDDEN,
-            GalleryChromeLogic.settle(state(180f, 1), height).phase)
-        // Banda intermedia: manda la última dirección.
+            GalleryChromeLogic.settle(state(height, 1), height).phase)
+        // Delta exacto: fracciones de dp no se pierden por evento.
         assertEquals(
-            GalleryChromeLogic.Phase.HIDDEN,
-            GalleryChromeLogic.settle(state(150f, 1), height).phase)
+            0.5f,
+            GalleryChromeLogic.scrollDeltaDpExact(
+                previousFirst = 4, previousTopPx = 0,
+                first = 4, topPx = -1, rowHeightPx = 240,
+                density = 2f), 0.001f)
         assertEquals(
-            GalleryChromeLogic.Phase.VISIBLE,
-            GalleryChromeLogic.settle(state(150f, -1), height).phase)
-        // Casi recuperado subiendo: dentro; apenas subido: fuera.
+            109.5f,
+            GalleryChromeLogic.scrollDeltaDpExact(
+                previousFirst = 4, previousTopPx = -201,
+                first = 5, topPx = -180, rowHeightPx = 240,
+                density = 2f), 0.001f)
+    }
+
+    @Test
+    fun `tocar scrubber oculta chrome y soltar no lo resucita`() {
+        val height = 300f
+        // Tocar/arrastrar: destino totalmente oculto, animado por
+        // la pantalla sin snap ni hueco.
+        val hidden = GalleryChromeLogic.scrubberHidden(height)!!
         assertEquals(
-            GalleryChromeLogic.Phase.VISIBLE,
-            GalleryChromeLogic.settle(state(90f, -1), height).phase)
+            GalleryChromeLogic.Phase.HIDDEN, hidden.phase)
+        assertEquals(height, hidden.offsetDp, 0.01f)
+        assertTrue(hidden.targetHidden)
+        // Forzado visible (exploración táctil/detalle): no oculta.
         assertEquals(
-            GalleryChromeLogic.Phase.HIDDEN,
-            GalleryChromeLogic.settle(state(240f, -1), height).phase)
+            null,
+            GalleryChromeLogic.scrubberHidden(
+                height, forceVisible = true))
+        // Soltar lejos de arriba: sigue oculto, sin reaparición.
+        assertEquals(
+            hidden,
+            GalleryChromeLogic.afterScrubberRelease(
+                hidden, height, atTop = false))
+        // Soltar a media animación: parcial estable, sin snap.
+        val partial = GalleryChromeLogic.animatingTo(
+            GalleryChromeLogic.State(), 120f, height, hide = true)
+        val released = GalleryChromeLogic.afterScrubberRelease(
+            partial, height, atTop = false)
+        assertEquals(120f, released.offsetDp, 0.01f)
+        assertEquals(
+            GalleryChromeLogic.Phase.HIDING, released.phase)
+        // Scroll posterior proporcional tipo YouTube desde ahí.
+        val revealed = GalleryChromeLogic.onScroll(
+            hidden, -100f, height, atTop = false)
+        assertEquals(200f, revealed.offsetDp, 0.01f)
+        assertEquals(
+            GalleryChromeLogic.Phase.SHOWING, revealed.phase)
+        // Arriba del todo al soltar: vuelve visible (animado).
+        assertEquals(
+            GalleryChromeLogic.State(),
+            GalleryChromeLogic.afterScrubberRelease(
+                hidden, height, atTop = true))
     }
 
     @Test
@@ -155,12 +208,38 @@ class GalleryChromeDensityTest {
             val cell = Responsive.galleryCellWidthDp(window, medium)
             assertTrue(cell in 72..240)
         }
-        assertEquals(4, Responsive.galleryColumns(
+        // Gutter fino de 3 dp (v1.62.0): la densidad pequeña gana
+        // una columna en 411 dp sin encoger la celda bajo su mínimo.
+        assertEquals(5, Responsive.galleryColumns(
             Responsive.Window(411, 800), GalleryDensity.SMALL))
         assertEquals(3, Responsive.galleryColumns(
             Responsive.Window(411, 800), GalleryDensity.MEDIUM))
         assertEquals(2, Responsive.galleryColumns(
             Responsive.Window(411, 800), GalleryDensity.LARGE))
+        // Con el carril del scrubber reservado ninguna densidad
+        // mete una columna bajo el asa: columnas y celda se
+        // calculan sin ese ancho y la fila cabe entera a su izquierda.
+        for (density in GalleryDensity.entries) {
+            val window = Responsive.Window(411, 800)
+            val withLane = Responsive.galleryColumns(
+                window, density, scrubberLane = true)
+            val withoutLane = Responsive.galleryColumns(window, density)
+            assertTrue(withLane <= withoutLane)
+            val cell = Responsive.galleryCellWidthDp(
+                window, withLane, scrubberLane = true)
+            val rowWidth = Responsive.screenPaddingDp(window) +
+                withLane * cell +
+                (withLane - 1) * Responsive.gallerySpacingDp(window)
+            assertTrue(
+                "$density fila $rowWidth invade el carril",
+                rowWidth <= window.widthDp - Responsive.SCRUBBER_LANE_DP)
+        }
+        assertEquals(4, Responsive.galleryColumns(
+            Responsive.Window(411, 800), GalleryDensity.SMALL,
+            scrubberLane = true))
+        assertEquals(3, Responsive.galleryColumns(
+            Responsive.Window(411, 800), GalleryDensity.MEDIUM,
+            scrubberLane = true))
         // Rotación/landscape y fuente grande siguen acotados.
         val landscape = Responsive.Window(840, 411)
         assertTrue(Responsive.galleryColumns(
@@ -209,17 +288,17 @@ class GalleryChromeDensityTest {
         // Scrubbing lo retira aunque el chrome esté visible.
         assertEquals(1f, GalleryFabLogic.targetHiddenFraction(
             0f, scrubbing = true, atTop = true))
-        // Al detener, queda como asiente el chrome (visible u oculto).
-        val settledHidden = GalleryChromeLogic.settle(
+        // Al detener, el FAB sigue la fracción parcial estable.
+        val partialHidden = GalleryChromeLogic.settle(
             GalleryChromeLogic.State(
                 GalleryChromeLogic.Phase.HIDING, 240f, true, 1), 300f)
-        assertEquals(1f, GalleryFabLogic.targetHiddenFraction(
-            settledHidden.hiddenFraction(300f)))
-        val settledVisible = GalleryChromeLogic.settle(
+        assertEquals(0.8f, GalleryFabLogic.targetHiddenFraction(
+            partialHidden.hiddenFraction(300f)), 0.001f)
+        val partialVisible = GalleryChromeLogic.settle(
             GalleryChromeLogic.State(
                 GalleryChromeLogic.Phase.SHOWING, 60f, false, -1), 300f)
-        assertEquals(0f, GalleryFabLogic.targetHiddenFraction(
-            settledVisible.hiddenFraction(300f)))
+        assertEquals(0.2f, GalleryFabLogic.targetHiddenFraction(
+            partialVisible.hiddenFraction(300f)), 0.001f)
     }
 
     @Test
@@ -247,7 +326,7 @@ class GalleryChromeDensityTest {
     }
 
     @Test
-    fun `fab anima al asentar y sigue al dedo al hacer scroll`() {
+    fun `fab anima al volver de scrubbing y sigue al dedo`() {
         assertTrue(GalleryFabLogic.shouldAnimate(
             0f, 1f, scrolling = false))
         assertFalse(GalleryFabLogic.shouldAnimate(

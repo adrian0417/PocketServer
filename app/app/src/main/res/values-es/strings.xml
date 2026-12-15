@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">NestStore</string>
-    <string name="widget_description">Estado local de sincronización de NestStore</string>
-    <string name="widget_label">Estado NestStore</string>
+    <string name="app_name">PocketServer</string>
+    <string name="widget_description">Estado local de sincronización de PocketServer</string>
+    <string name="widget_label">Estado PocketServer</string>
     <string name="shortcut_home">Inicio</string>
     <string name="shortcut_search">Buscar</string>
     <string name="shortcut_upload">Subir ahora</string>

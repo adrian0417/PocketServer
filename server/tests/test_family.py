@@ -272,6 +272,9 @@ class FamilyFlowTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         remote = body["remote"]
         self.assertFalse(remote["relay_available"])
+        self.assertEqual([o["id"] for o in remote["options"]],
+                         ["tailscale", "wireguard"])
+        self.assertNotIn("future_optional", json.dumps(remote))
         self.assertFalse(remote["router_opening_required"])
         self.assertEqual(remote["mode"], "tailscale")
 

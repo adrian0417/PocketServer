@@ -900,11 +900,18 @@ object UiKit {
     fun Context.navItem(
         label: String,
         iconRes: Int,
+        tintIcon: Boolean = true,
         action: () -> Unit
     ): LinearLayout {
         val label = tr(label)
         val icon = android.widget.ImageView(this).apply {
             setImageResource(iconRes)
+            // Iconos de servicio a color (degradado): sin tinte ni
+            // recorte; teñirlos los convertía en un cuadrado sólido.
+            tag = tintIcon
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = false
+            setPadding(dp(1), dp(1), dp(1), dp(1))
             layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
@@ -921,12 +928,12 @@ object UiKit {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
-            includeFontPadding = false
+            includeFontPadding = true
             visibility = View.VISIBLE
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(Responsive.navLabelHeightDp(responsiveWindow()))
-            ).apply { topMargin = dp(3) }
+            ).apply { topMargin = dp(2) }
         }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -935,8 +942,8 @@ object UiKit {
             isFocusable = true
             contentDescription = label
             tag = label
-            setPadding(dp(4), dp(7), dp(4), dp(7))
-            minimumHeight = dp(Tokens.MIN_TOUCH)
+            setPadding(dp(4), dp(5), dp(4), dp(5))
+            minimumHeight = dp(Responsive.navItemContentHeightDp(responsiveWindow()))
             minimumWidth = dp(Tokens.MIN_TOUCH)
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
@@ -969,8 +976,10 @@ object UiKit {
         } else {
             null
         }
-        (item.getChildAt(0) as? android.widget.ImageView)
-            ?.setColorFilter(color)
+        (item.getChildAt(0) as? android.widget.ImageView)?.let { icon ->
+            if (icon.tag == false) icon.clearColorFilter()
+            else icon.setColorFilter(color)
+        }
         (item.getChildAt(1) as? TextView)?.apply {
             setTextColor(color)
             setTypeface(typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)

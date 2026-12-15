@@ -24,29 +24,13 @@ def caps():
                         python_version="3.12.0", sqlite_version="3.40")
 
 
-def fake_index(sid):
-    if sid == "musica":
-        return {"items": [{"id": "f1", "name": "tema.mp3",
-                           "mime": "audio/mpeg", "size": 10,
-                           "created_at": 1}]}
-    if sid == "documentos":
-        return {"items": [{"id": "f2", "name": "contrato.pdf",
-                           "mime": "application/pdf", "size": 20,
-                           "created_at": 2}]}
-    if sid == "copias":
-        return {"backup": {"unbacked_bytes": 5,
-                           "backup_recommended": False}}
-    return {}
-
-
 class CatalogTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.data = Path(self.tmp.name)
         self.runtime = ServiceRuntime(
             root=ROOT, data_dir=self.data,
-            profile=choose_profile(caps()), drive_port=18097,
-            index_provider=fake_index)
+            profile=choose_profile(caps()), drive_port=18097)
 
     def tearDown(self):
         self.runtime.shutdown()
@@ -171,6 +155,54 @@ class CatalogTest(unittest.TestCase):
                 self.runtime.install("sensores")
         finally:
             manifest.files = original
+
+    def test_legacy_example_hidden_grants_and_data_kept(self):
+        # Instalación antigua: manifiesto notas-ejemplo del bootstrap
+        # en services/notas/, datos propios y concesiones guardadas.
+        data = Path(self.tmp.name) / "legacy-example"
+        manifest_dir = data / "services" / "notas"
+        manifest_dir.mkdir(parents=True)
+        (manifest_dir / "service.json").write_text(json.dumps({
+            "id": "notas-ejemplo", "name": "Notas (copia editable)",
+            "command": ["{python}",
+                        "{root}/examples/notes_service.py"],
+            "on_demand": True, "idle_stop_seconds": 300}))
+        example_data = data / "services" / "notas-ejemplo" / "data"
+        example_data.mkdir(parents=True)
+        (example_data / "notes.json").write_text(
+            '[{"id": 1, "text": "del ejemplo", "created_at": 1}]')
+        grants = {"granted_permissions": ["data:own"],
+                  "allowed_devices": ["dev-1"], "installed": True,
+                  "enabled": True}
+        (data / "services" / "catalog-state.json").write_text(
+            json.dumps({"notas-ejemplo": grants,
+                        "musica": grants, "documentos": grants,
+                        "copias": grants}))
+        runtime = ServiceRuntime(
+            root=ROOT, data_dir=data,
+            profile=choose_profile(caps()), drive_port=18094)
+        try:
+            catalog = runtime.catalog()
+            ids = {svc["id"] for svc in catalog["services"]}
+            self.assertNotIn("notas-ejemplo", ids)
+            self.assertIn("notas", ids)
+            self.assertNotIn("notas", catalog["manifest_errors"])
+            # El manifiesto solo no marca Notas real como instalada.
+            self.assertFalse(runtime.describe("notas")["installed"])
+            # Guardar estado (instalar otro) no borra concesiones
+            # retiradas/ocultas ni los datos del ejemplo.
+            runtime.install("sensores")
+            state = json.loads(
+                (data / "services" / "catalog-state.json")
+                .read_text())
+            for sid in ("notas-ejemplo", "musica", "documentos",
+                        "copias"):
+                self.assertEqual(state[sid], grants, sid)
+            self.assertTrue((manifest_dir / "service.json").exists())
+            self.assertIn("del ejemplo",
+                          (example_data / "notes.json").read_text())
+        finally:
+            runtime.shutdown()
 
     def test_logs_tail(self):
         self.runtime.install("sensores")

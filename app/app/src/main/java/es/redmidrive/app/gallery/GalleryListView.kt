@@ -26,6 +26,12 @@ class GalleryListView(context: Context) : ListView(context) {
     var onGestureEvent: ((MotionEvent) -> Unit)? = null
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            // Un toque nuevo nunca hereda el bloqueo del anterior:
+            // en selección, scroll normal con un dedo funciona.
+            longPressActive = false
+            return super.onInterceptTouchEvent(event)
+        }
         if (longPressActive) {
             // Ese toque ya seleccionó: el padre no lo intercepta.
             return false
@@ -34,6 +40,9 @@ class GalleryListView(context: Context) : ListView(context) {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            longPressActive = false
+        }
         onGestureEvent?.invoke(event)
         if (event.actionMasked == MotionEvent.ACTION_UP ||
             event.actionMasked == MotionEvent.ACTION_CANCEL

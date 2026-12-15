@@ -6,6 +6,7 @@ import android.widget.TextView
 import kotlin.concurrent.thread
 import es.redmidrive.app.GalleryRepository
 import es.redmidrive.app.R
+import es.redmidrive.app.UiKit
 import es.redmidrive.app.UiKit.caption
 import es.redmidrive.app.UiKit.card
 import es.redmidrive.app.UiKit.label
@@ -145,7 +146,7 @@ class SensorsUi(
             parent.addView(sectionTitle("Sensores"))
             val card = card().apply {
                 tag = SensorsLogic.ANCHOR_ID
-                contentDescription = SensorsLogic.ANCHOR_LABEL
+                contentDescription = UiKit.tr(SensorsLogic.ANCHOR_LABEL)
             }
             card.addView(caption(
                 "Estado del móvil servidor: batería, temperatura, " +

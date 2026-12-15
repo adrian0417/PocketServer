@@ -10,16 +10,18 @@ no root, no router port forwarding and no third-party accounts.
 **NestStore is installed by default** as the resident files/photos
 service (automatic uploads, gallery, albums and optionally
 encrypted incremental backups). The rest of the catalog —Notes,
-Music, Documents, Sensors, Backups and your own manifest-based
-services— can be installed, enabled, disabled and configured as
-needed. It includes an equivalent LAN web UI and Spanish/English
-on the main surfaces.
+Voice, Assistant, Sensors and your own manifest-based services— can
+be installed, enabled, disabled and configured as needed. Music,
+Documents and Backups are NestStore features, not separate
+services. It includes a complementary LAN web UI (not a full app
+equivalent: complete management lives in the Android client) and
+Spanish/English on the main surfaces.
 
 | Component | Version | What it is |
 |---|---|---|
-| `app/` | 1.51.2 (versionCode 69) | Android Kotlin client, minSdk 29 |
-| `server/` | 1.35.2 (schema v19) | Python stdlib-only server (optional Pillow), Termux/Linux |
-| `services/` | — | Lightweight service catalog/manifests |
+| `app/` | 1.64.0 (versionCode 86) | Android Kotlin client, minSdk 29 |
+| `server/` | 1.36.2 (schema v19) | Python stdlib-only server (optional Pillow), Termux/Linux |
+| `services/` | — | Lightweight services guide and custom manifests |
 | `shared/` | API v1 | Contract and versions |
 | `docs/` | — | Install, publishing, architecture (Spanish) |
 | `scripts/` | — | Build, packaging, tests, scanning |

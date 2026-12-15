@@ -49,7 +49,9 @@ import es.redmidrive.app.settings.Settings
 class BackupScreen(
     private val activity: Activity,
     private val repository: GalleryRepository,
-    private val settings: Settings
+    private val settings: Settings,
+    /** Copias vive dentro de NestStore: vuelta clara a galería. */
+    private val onBackToNestStore: () -> Unit = {}
 ) {
     private val content = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
@@ -101,6 +103,13 @@ class BackupScreen(
     }
 
     private fun buildUi() {
+        content.addView(activity.secondaryButton(
+            "NestStore", R.drawable.ic_service_neststore
+        ) { onBackToNestStore() }.apply {
+            compoundDrawableTintList = null
+            compoundDrawables[0]?.setBounds(
+                0, 0, activity.dp(24), activity.dp(24))
+        })
         content.addView(activity.header(
             "Copias",
             "Segunda copia fuera de NestStore, en tres pasos y sin atajos."

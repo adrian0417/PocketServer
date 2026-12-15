@@ -3,6 +3,7 @@ package es.redmidrive.app.sync
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.roundToLong
+import es.redmidrive.app.i18n.I18n
 
 /**
  * Progreso de subida compartido por sincronización manual, automática,
@@ -48,14 +49,15 @@ data class UploadProgressSnapshot(
     val percent: Int?
         get() {
             if (phase == UploadProgressPhase.DONE) return 100
+            val cap = if (active || filesFailed > 0) 99 else 100
             if (bytesTotal > 0L) {
                 val raw = (bytesDone.coerceIn(0L, bytesTotal) * 100L /
                     bytesTotal).toInt()
-                return if (active) raw.coerceAtMost(99) else raw
+                return raw.coerceAtMost(cap)
             }
             if (filesTotal > 0) {
                 val raw = (filesDone + filesFailed) * 100 / filesTotal
-                return if (active) raw.coerceAtMost(99) else raw
+                return raw.coerceAtMost(cap)
             }
             return null
         }
@@ -65,61 +67,76 @@ data class UploadProgressSnapshot(
     val indeterminate: Boolean
         get() = active && percent == null
 
-    fun title(): String = when (phase) {
-        UploadProgressPhase.IDLE -> "Subida"
-        UploadProgressPhase.PREPARING -> "Preparando subida…"
-        UploadProgressPhase.WAITING -> "Subida en espera"
-        UploadProgressPhase.UPLOADING -> "Subiendo a NestStore"
-        UploadProgressPhase.PAUSED -> "Subida pausada"
-        UploadProgressPhase.ERROR -> "Subida con error"
-        UploadProgressPhase.DONE -> "Subida terminada"
-    }
+    fun title(locale: String = I18n.current): String = I18n.t(
+        when (phase) {
+            UploadProgressPhase.IDLE -> "upload.title"
+            UploadProgressPhase.PREPARING -> "upload.preparing"
+            UploadProgressPhase.WAITING -> "upload.waiting"
+            UploadProgressPhase.UPLOADING -> "upload.uploading"
+            UploadProgressPhase.PAUSED -> "upload.paused"
+            UploadProgressPhase.ERROR -> "upload.error"
+            UploadProgressPhase.DONE -> "upload.done"
+        }, locale)
 
-    fun detailText(): String {
+    fun detailText(locale: String = I18n.current): String {
         val parts = mutableListOf<String>()
         percent?.let { parts += "$it %" }
         if (filesTotal > 0) {
-            parts += "$filesDone de $filesTotal archivo(s)" +
-                if (filesFailed > 0) " · $filesFailed con error" else ""
+            parts += I18n.t("upload.files", locale,
+                filesDone.toString(), filesTotal.toString())
+            if (filesFailed > 0) {
+                parts += I18n.t("upload.failed", locale,
+                    filesFailed.toString())
+            }
         }
         if (bytesTotal > 0L) {
-            parts += "${formatProgressBytes(bytesDone)} de " +
-                formatProgressBytes(bytesTotal)
+            parts += I18n.t("upload.bytes", locale,
+                formatProgressBytes(bytesDone, locale),
+                formatProgressBytes(bytesTotal, locale))
         }
         if (activeFiles > 1) {
-            val current = if (currentBytesTotal > 0L) {
-                " (${formatProgressBytes(currentBytesDone)} de " +
-                    "${formatProgressBytes(currentBytesTotal)} en curso)"
+            parts += if (currentBytesTotal > 0L) {
+                I18n.t("upload.current_many", locale,
+                    activeFiles.toString(),
+                    formatProgressBytes(currentBytesDone, locale),
+                    formatProgressBytes(currentBytesTotal, locale))
             } else {
-                ""
+                I18n.t("upload.current_many_plain", locale,
+                    activeFiles.toString())
             }
-            parts += "Actuales: $activeFiles archivos$current"
         } else {
             currentFile?.takeIf { it.isNotBlank() }?.let { file ->
-                val current = if (currentBytesTotal > 0L) {
-                    " (${formatProgressBytes(currentBytesDone)} de " +
-                        "${formatProgressBytes(currentBytesTotal)})"
+                parts += if (currentBytesTotal > 0L) {
+                    I18n.t("upload.current", locale, file,
+                        formatProgressBytes(currentBytesDone, locale),
+                        formatProgressBytes(currentBytesTotal, locale))
                 } else {
-                    ""
+                    I18n.t("upload.current_plain", locale, file)
                 }
-                parts += "Actual: $file$current"
             }
         }
         speedBytesPerSec?.takeIf { it > 0L }?.let { speed ->
-            parts += "${formatProgressBytes(speed)}/s"
+            parts += "${formatProgressBytes(speed, locale)}/s"
         }
         etaSec?.takeIf { it > 0L && active }?.let { eta ->
-            parts += "quedan ~${formatEta(eta)}"
+            parts += I18n.t("upload.eta", locale,
+                formatEta(eta, locale))
         }
         if (remainingAfterBatch > 0) {
-            parts += "después de esta tanda quedan $remainingAfterBatch"
+            parts += I18n.t("upload.remaining_batch", locale,
+                remainingAfterBatch.toString())
         }
-        if (message.isNotBlank()) parts += message
+        if (phase == UploadProgressPhase.ERROR && filesFailed > 0) {
+            parts += I18n.t("upload.retry_hint", locale)
+        } else if (message.isNotBlank()) {
+            // Mensaje del motor: plantilla completa, nunca fragmentos.
+            parts += I18n.translateUiText(message, locale)
+        }
         return parts.joinToString(" · ")
     }
 
     companion object {
-        fun formatProgressBytes(bytes: Long): String {
+        fun formatProgressBytes(bytes: Long, locale: String = I18n.current): String {
             if (bytes < 1024L) return "$bytes B"
             val units = listOf("KB", "MB", "GB", "TB")
             var value = bytes.toDouble()
@@ -129,14 +146,17 @@ data class UploadProgressSnapshot(
                 unit = candidate
                 if (value < 1024.0) break
             }
-            return String.format(Locale("es", "ES"), "%.1f %s", value, unit)
+            return String.format(
+                if (locale == "en") Locale.US else Locale("es", "ES"),
+                "%.1f %s", value, unit)
         }
 
-        fun formatEta(totalSec: Long): String = when {
+        fun formatEta(totalSec: Long, locale: String = I18n.current): String = when {
             totalSec < 60L -> "$totalSec s"
             totalSec < 3600L -> "${(totalSec + 30L) / 60L} min"
             else -> String.format(
-                Locale("es", "ES"), "%.1f h", totalSec / 3600.0
+                if (locale == "en") Locale.US else Locale("es", "ES"),
+                "%.1f h", totalSec / 3600.0
             )
         }
     }
